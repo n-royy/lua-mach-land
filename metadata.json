@@ -1,0 +1,8 @@
+{
+  "name": "Taizé · Không Gian Cầu Nguyện Trực Tuyến",
+  "description": "Không gian cầu nguyện Taizé 3D tương tác với ánh nến lung linh, thánh ca thiền định, lời Chúa và ba khung cảnh thánh thiêng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

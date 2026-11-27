@@ -1,0 +1,525 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account metadata with PII isolation and RBAC role",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "PrayerCharacter": {
+      "title": "PrayerCharacter",
+      "description": "Public 3D prayer attendee character profile (no PII)",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "robeColor": {
+          "type": "string",
+          "enum": ["ivory", "indigo", "amber", "forest", "burgundy", "slate"]
+        },
+        "outfitStyle": {
+          "type": "string",
+          "enum": ["robe", "casual", "coat", "aodai"]
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["gold", "ivory", "crimson", "sky", "forest", "rose"]
+        },
+        "bodyScale": {
+          "type": "string",
+          "enum": ["compact", "standard", "tall"]
+        },
+        "skinTone": {
+          "type": "string",
+          "enum": ["fair", "warm", "olive", "tan", "deep"]
+        },
+        "hairColor": {
+          "type": "string",
+          "enum": ["obsidian", "chestnut", "auburn", "silver", "golden"]
+        },
+        "hairStyle": {
+          "type": "string",
+          "enum": ["short", "long", "bun", "parted", "hooded"]
+        },
+        "posture": {
+          "type": "string",
+          "enum": ["seated", "kneeling", "standing", "candle"]
+        },
+        "sanctuaryId": {
+          "type": "string",
+          "enum": ["taize", "rio", "notredame", "assisi"]
+        },
+        "activeScheduleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isAttending": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "robeColor",
+        "skinTone",
+        "hairColor",
+        "hairStyle",
+        "posture",
+        "sanctuaryId",
+        "activeScheduleId",
+        "isAttending",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrayerSchedule": {
+      "title": "PrayerSchedule",
+      "description": "Admin-managed scheduled prayer session tied to an explicit calendar date, time window, and 3D sanctuary",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "titleEn": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "sanctuaryId": {
+          "type": "string",
+          "enum": ["taize", "rio", "notredame", "assisi"]
+        },
+        "chantId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "scheduledDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-1][0-9]-[0-3][0-9]$"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "endTime": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "daysLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "live", "ended"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "titleEn",
+        "sanctuaryId",
+        "chantId",
+        "startTime",
+        "endTime",
+        "daysLabel",
+        "hostNote",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrayerIntention": {
+      "title": "PrayerIntention",
+      "description": "Public community prayer candle intention",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "sanctuaryId": {
+          "type": "string",
+          "enum": ["taize", "rio", "notredame", "assisi"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "characterName", "text", "sanctuaryId", "visibility", "createdAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted admin role assignment document",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "SanctuaryConfigDoc": {
+      "title": "SanctuaryConfigDoc",
+      "description": "Admin-customizable 3D sanctuary metadata, sacred centerpiece statue/icon, and lighting mood",
+      "type": "object",
+      "properties": {
+        "sanctuaryId": {
+          "type": "string",
+          "enum": ["taize", "rio", "notredame", "assisi"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "nameEn": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "subtitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "subtitleEn": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "centerpieceId": {
+          "type": "string",
+          "enum": ["jesus_grace", "virgin_mary", "sacred_heart", "taize_cross", "taize_peace", "crucifix_altar", "saint_joseph"]
+        },
+        "lightingMood": {
+          "type": "string",
+          "enum": ["warm", "golden", "sapphire", "moonlight"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sanctuaryId",
+        "name",
+        "nameEn",
+        "subtitle",
+        "subtitleEn",
+        "centerpieceId",
+        "lightingMood",
+        "visibility",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "PokerWallet": {
+      "title": "PokerWallet",
+      "description": "Player Poker chip wallet funded by Admin (10,000 starting chips) with zero PII",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "chips": {
+          "type": "number"
+        },
+        "totalAdminGranted": {
+          "type": "number"
+        },
+        "chipRequestPending": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "chips",
+        "totalAdminGranted",
+        "chipRequestPending",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PokerTable": {
+      "title": "PokerTable",
+      "description": "Shared real-player 10-seat No-Limit Texas Hold'em table (Blinds 50/100, zero bots)",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["WAITING", "PREFLOP", "FLOP", "TURN", "RIVER", "SHOWDOWN"]
+        },
+        "handNumber": {
+          "type": "number"
+        },
+        "smallBlind": {
+          "type": "number"
+        },
+        "bigBlind": {
+          "type": "number"
+        },
+        "dealerIndex": {
+          "type": "number"
+        },
+        "sbIndex": {
+          "type": "number"
+        },
+        "bbIndex": {
+          "type": "number"
+        },
+        "activeSeatIndex": {
+          "type": "number"
+        },
+        "currentBet": {
+          "type": "number"
+        },
+        "minRaise": {
+          "type": "number"
+        },
+        "pot": {
+          "type": "number"
+        },
+        "autoRunout": {
+          "type": "boolean"
+        },
+        "wonByFold": {
+          "type": "boolean"
+        },
+        "communityCards": {
+          "type": "array"
+        },
+        "deck": {
+          "type": "array"
+        },
+        "seats": {
+          "type": "array"
+        },
+        "winners": {
+          "type": "array"
+        },
+        "winningCardIds": {
+          "type": "array"
+        },
+        "dealerMessage": {
+          "type": "string",
+          "maxLength": 260
+        },
+        "actionLog": {
+          "type": "array"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "visibility",
+        "phase",
+        "handNumber",
+        "smallBlind",
+        "bigBlind",
+        "dealerIndex",
+        "sbIndex",
+        "bbIndex",
+        "activeSeatIndex",
+        "currentBet",
+        "minRaise",
+        "pot",
+        "autoRunout",
+        "wonByFold",
+        "communityCards",
+        "deck",
+        "seats",
+        "winners",
+        "winningCardIds",
+        "dealerMessage",
+        "actionLog",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles with PII isolation (owner or admin only)"
+    },
+    "/characters/{userId}": {
+      "schema": { "$ref": "#/entities/PrayerCharacter" },
+      "description": "Public 3D prayer attendee character profiles (zero PII)"
+    },
+    "/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/PrayerSchedule" },
+      "description": "Admin-managed prayer schedules tied to date, time window, and 3D landmarks"
+    },
+    "/intentions/{intentionId}": {
+      "schema": { "$ref": "#/entities/PrayerIntention" },
+      "description": "Community candle prayer intentions"
+    },
+    "/sanctuary_configs/{sanctuaryId}": {
+      "schema": { "$ref": "#/entities/SanctuaryConfigDoc" },
+      "description": "Admin-editable sanctuary titles, sacred centerpiece statues/icons, and lighting mood"
+    },
+    "/poker_wallets/{userId}": {
+      "schema": { "$ref": "#/entities/PokerWallet" },
+      "description": "Admin-funded Poker chip wallets for real players (10,000 starting chips)"
+    },
+    "/poker_tables/{roomId}": {
+      "schema": { "$ref": "#/entities/PokerTable" },
+      "description": "Real-time 10-seat multiplayer Poker table state (zero simulated bots)"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Trusted admin role registry"
+    }
+  }
+}

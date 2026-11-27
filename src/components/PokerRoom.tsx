@@ -1,0 +1,1359 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Coins,
+  History,
+  LogIn,
+  LogOut as StandUpIcon,
+  Play,
+  Send,
+  ShieldCheck,
+  Trophy,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  ADMIN_STARTING_CHIPS,
+  advanceStreet,
+  applyPlayerAction,
+  BIG_BLIND,
+  createEmptyPokerTableState,
+  formatChips,
+  formatRank,
+  formatSuitSymbol,
+  getHeroHandBadge,
+  getLegalActions,
+  isRedSuit,
+  seatRealPlayer,
+  SMALL_BLIND,
+  startNewHand,
+  topUpSeatedPlayer,
+  unseatRealPlayer,
+  type Card,
+  type PlayerActionType,
+  type PokerGameState,
+  type PokerPlayer,
+} from '../game/pokerEngine';
+import { pokerSfx } from '../game/pokerSfx';
+import {
+  ensurePokerWallet,
+  requestAdminChips,
+  savePokerTableState,
+  subscribePokerTable,
+  subscribePokerWallet,
+  updateOwnPokerWalletChips,
+  type PokerWalletDoc,
+} from '../firebase/firestoreService';
+import { Dealer3DStage } from './Dealer3DStage';
+
+interface PokerRoomProps {
+  currentUserUid: string | null;
+  heroName: string;
+  onOpenAuth: () => void;
+  onExitRoom: () => void;
+}
+
+const POKER_ROOM_ID = 'room_1';
+
+const PHASE_LABELS: Record<PokerGameState['phase'], string> = {
+  WAITING: 'Chờ người chơi',
+  PREFLOP: 'Vòng Pre-Flop',
+  FLOP: 'Vòng Flop',
+  TURN: 'Vòng Turn',
+  RIVER: 'Vòng River',
+  SHOWDOWN: 'Showdown · Mở bài',
+};
+
+// Symmetrical 10-Max oval seat coordinates (leaving generous center space for 3D Dealer & Community Cards)
+const DESKTOP_SEAT_POSITIONS: Array<{ left: string; top: string; betOffset: string }> = [
+  { left: '50%', top: '91%', betOffset: '-top-9 left-1/2 -translate-x-1/2' },      // Ghế 1 (Bottom Center)
+  { left: '22%', top: '87%', betOffset: '-top-8 left-1/2 -translate-x-1/2' },      // Ghế 2 (Bottom Left)
+  { left: '7.5%', top: '65%', betOffset: 'top-1/2 -right-16 -translate-y-1/2' },   // Ghế 3 (Lower Left)
+  { left: '7.5%', top: '35%', betOffset: 'top-1/2 -right-16 -translate-y-1/2' },   // Ghế 4 (Upper Left)
+  { left: '22%', top: '12%', betOffset: '-bottom-8 left-1/2 -translate-x-1/2' },   // Ghế 5 (Top Left)
+  { left: '50%', top: '8.5%', betOffset: '-bottom-8 left-1/2 -translate-x-1/2' },  // Ghế 6 (Top Center)
+  { left: '78%', top: '12%', betOffset: '-bottom-8 left-1/2 -translate-x-1/2' },   // Ghế 7 (Top Right)
+  { left: '92.5%', top: '35%', betOffset: 'top-1/2 -left-16 -translate-y-1/2' },   // Ghế 8 (Upper Right)
+  { left: '92.5%', top: '65%', betOffset: 'top-1/2 -left-16 -translate-y-1/2' },   // Ghế 9 (Lower Right)
+  { left: '78%', top: '87%', betOffset: '-top-8 left-1/2 -translate-x-1/2' },      // Ghế 10 (Bottom Right)
+];
+
+const HAND_RANKINGS_GUIDE = [
+  { rank: '1', name: 'Sảnh Chúa (Royal Flush)', example: 'A♠ K♠ Q♠ J♠ 10♠', desc: '5 lá liên tiếp từ 10 đến Át cùng chất — mạnh nhất.' },
+  { rank: '2', name: 'Thùng Phá Sảnh (Straight Flush)', example: '9♥ 8♥ 7♥ 6♥ 5♥', desc: '5 lá liên tiếp và cùng chất.' },
+  { rank: '3', name: 'Tứ Quý (Four of a Kind)', example: 'K♠ K♥ K♦ K♣ 7♠', desc: '4 lá cùng giá trị + 1 lá lẻ.' },
+  { rank: '4', name: 'Cù Lũ (Full House)', example: 'Q♠ Q♥ Q♦ 9♣ 9♠', desc: '1 Sám Cô kết hợp 1 Đôi.' },
+  { rank: '5', name: 'Thùng (Flush)', example: 'A♦ J♦ 8♦ 5♦ 2♦', desc: '5 lá cùng chất bất kỳ.' },
+  { rank: '6', name: 'Sảnh (Straight)', example: '10♠ 9♦ 8♣ 7♥ 6♠', desc: '5 lá liên tiếp khác chất (A-2-3-4-5 là sảnh nhỏ nhất).' },
+  { rank: '7', name: 'Sám Cô (Three of a Kind)', example: 'J♠ J♥ J♦ A♣ 4♠', desc: '3 lá cùng giá trị.' },
+  { rank: '8', name: 'Hai Đôi (Two Pair)', example: 'A♠ A♦ 8♥ 8♣ K♠', desc: '2 đôi khác nhau + 1 lá lẻ.' },
+  { rank: '9', name: 'Một Đôi (One Pair)', example: '10♥ 10♣ A♠ 9♦ 4♣', desc: '2 lá cùng giá trị.' },
+  { rank: '10', name: 'Mậu Thầu (High Card)', example: 'A♠ Q♦ 9♣ 6♥ 2♠', desc: 'Không tạo thành bộ — so lá cao nhất.' },
+];
+
+function PlayingCard({
+  card,
+  faceDown = false,
+  size = 'md',
+  highlighted = false,
+  dimmed = false,
+  delay = 0,
+}: {
+  card?: Card;
+  faceDown?: boolean;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  highlighted?: boolean;
+  dimmed?: boolean;
+  delay?: number;
+}) {
+  const sizeClasses =
+    size === 'xs'
+      ? 'w-7 h-10 rounded text-[10px]'
+      : size === 'sm'
+        ? 'w-9 h-12 rounded-md text-xs'
+        : size === 'lg'
+          ? 'w-14 h-20 sm:w-16 sm:h-[92px] rounded-lg text-base sm:text-lg'
+          : 'w-11 h-[62px] sm:w-13 sm:h-[74px] rounded-lg text-sm sm:text-base';
+
+  if (faceDown || !card) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: -14, scale: 0.85 }}
+        animate={{ opacity: dimmed ? 0.45 : 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.24, delay }}
+        className={`${sizeClasses} relative shrink-0 select-none overflow-hidden border border-[#F59E0B]/45 bg-[#6E1717] shadow-md`}
+      >
+        <div
+          className="absolute inset-[3px] rounded-[4px] border border-[#F59E0B]/40"
+          style={{
+            backgroundImage:
+              'repeating-linear-gradient(45deg, rgba(245,158,11,0.16) 0px, rgba(245,158,11,0.16) 2px, transparent 2px, transparent 6px)',
+          }}
+        />
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="text-[#F59E0B]/75 text-[10px] font-serif">♦</span>
+        </div>
+      </motion.div>
+    );
+  }
+
+  const red = isRedSuit(card.suit);
+  const rankStr = formatRank(card.rank);
+  const suitSym = formatSuitSymbol(card.suit);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -16, rotateY: 75, scale: 0.9 }}
+      animate={{
+        opacity: dimmed ? 0.48 : 1,
+        y: highlighted ? -4 : 0,
+        rotateY: 0,
+        scale: highlighted ? 1.04 : 1,
+      }}
+      transition={{ duration: 0.28, delay, ease: [0.16, 1, 0.3, 1] }}
+      className={`${sizeClasses} relative shrink-0 select-none bg-[#FFFFFF] flex flex-col justify-between p-1 sm:p-1.5 shadow-lg border ${
+        highlighted
+          ? 'border-[#F59E0B] ring-2 ring-[#F59E0B] shadow-[#F59E0B]/35'
+          : 'border-[#CBD5E1]'
+      } ${red ? 'text-[#DC2626]' : 'text-[#0F172A]'}`}
+    >
+      <div className="leading-none font-bold flex flex-col items-start">
+        <span>{rankStr}</span>
+        {size !== 'xs' && <span className="text-[0.72em] -mt-0.5">{suitSym}</span>}
+      </div>
+      <div
+        className={`self-center leading-none ${
+          size === 'xs' ? 'text-xs' : size === 'sm' ? 'text-sm' : size === 'lg' ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-xl'
+        }`}
+      >
+        {suitSym}
+      </div>
+      {size !== 'xs' && size !== 'sm' && (
+        <div className="leading-none font-bold self-end rotate-180 flex flex-col items-start opacity-90">
+          <span>{rankStr}</span>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+function actionColorClass(kind: PokerPlayer['lastActionKind']): string {
+  switch (kind) {
+    case 'fold':
+      return 'bg-[#334155]/90 text-[#CBD5E1] border-[#475569]';
+    case 'check':
+      return 'bg-[#0F766E]/90 text-[#CCFBF1] border-[#14B8A6]/60';
+    case 'call':
+      return 'bg-[#047857]/95 text-[#D1FAE5] border-[#10B981]/60';
+    case 'raise':
+      return 'bg-[#B45309]/95 text-[#FEF3C7] border-[#F59E0B]/70';
+    case 'allin':
+      return 'bg-[#B91C1C]/95 text-[#FEE2E2] border-[#EF4444]/80';
+    case 'blind':
+      return 'bg-[#1E293B]/90 text-[#FDE68A] border-[#F59E0B]/40';
+    default:
+      return 'bg-[#1E293B]/80 text-[#E2E8F0] border-[#334155]';
+  }
+}
+
+export function PokerRoom({
+  currentUserUid,
+  heroName,
+  onOpenAuth,
+  onExitRoom,
+}: PokerRoomProps) {
+  const [game, setGame] = useState<PokerGameState>(() => createEmptyPokerTableState());
+  const [tableExistsInCloud, setTableExistsInCloud] = useState(false);
+  const [wallet, setWallet] = useState<PokerWalletDoc | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(false);
+  const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [raiseAmount, setRaiseAmount] = useState<number>(BIG_BLIND * 2);
+  const [dealingPulse, setDealingPulse] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const prevPhaseRef = useRef(game.phase);
+  const prevHandRef = useRef(game.handNumber);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => {
+      setNotice((curr) => (curr === msg ? null : curr));
+    }, 3600);
+  }, []);
+
+  // Subscribe to real-time shared 10-seat table + user's Admin-funded chip wallet
+  useEffect(() => {
+    if (!currentUserUid) return;
+
+    let unsubWallet: (() => void) | null = null;
+    let unsubTable: (() => void) | null = null;
+
+    void ensurePokerWallet(currentUserUid, heroName).then((w) => {
+      setWallet(w);
+    });
+
+    unsubWallet = subscribePokerWallet(currentUserUid, (w) => {
+      setWallet(w);
+    });
+
+    unsubTable = subscribePokerTable(POKER_ROOM_ID, (cloudState, exists) => {
+      setGame(cloudState);
+      setTableExistsInCloud(exists);
+    });
+
+    return () => {
+      unsubWallet?.();
+      unsubTable?.();
+    };
+  }, [currentUserUid, heroName]);
+
+  const mySeatIndex = useMemo(
+    () => (currentUserUid ? game.players.findIndex((p) => p.uid === currentUserUid) : -1),
+    [game.players, currentUserUid]
+  );
+  const mySeat = mySeatIndex >= 0 ? game.players[mySeatIndex] : null;
+  const isMyTurn =
+    mySeatIndex >= 0 &&
+    game.activeSeatIndex === mySeatIndex &&
+    game.phase !== 'SHOWDOWN' &&
+    game.phase !== 'WAITING';
+
+  const legalActions = useMemo(() => getLegalActions(game), [game]);
+  const myHandBadge = useMemo(
+    () =>
+      mySeat && !mySeat.folded
+        ? getHeroHandBadge(mySeat.holeCards, game.communityCards)
+        : null,
+    [mySeat, game.communityCards]
+  );
+
+  const winningCardSet = useMemo(() => new Set(game.winningCardIds), [game.winningCardIds]);
+
+  const occupiedPlayers = useMemo(
+    () => game.players.filter((p) => p.uid !== ''),
+    [game.players]
+  );
+  const readyPlayersCount = useMemo(
+    () => occupiedPlayers.filter((p) => p.chips > 0).length,
+    [occupiedPlayers]
+  );
+
+  const walletChips = wallet?.chips ?? 0;
+
+  // Keep raise slider inside legal range on hero's turn
+  useEffect(() => {
+    if (isMyTurn && legalActions.canRaise) {
+      setRaiseAmount(legalActions.minRaiseTo);
+    }
+  }, [isMyTurn, legalActions.canRaise, legalActions.minRaiseTo, game.activeSeatIndex, game.currentBet]);
+
+  // Trigger 3D Dealer dealing animation & SFX when hand or street changes
+  useEffect(() => {
+    if (game.handNumber > prevHandRef.current) {
+      prevHandRef.current = game.handNumber;
+      setDealingPulse((n) => n + 1);
+      pokerSfx.playCardDeal();
+      const t1 = window.setTimeout(() => pokerSfx.playCardDeal(), 120);
+      const t2 = window.setTimeout(() => pokerSfx.playCardDeal(), 240);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
+    }
+  }, [game.handNumber]);
+
+  useEffect(() => {
+    if (game.phase !== prevPhaseRef.current) {
+      if (game.phase === 'FLOP' || game.phase === 'TURN' || game.phase === 'RIVER') {
+        setDealingPulse((n) => n + 1);
+        pokerSfx.playCardDeal();
+      } else if (game.phase === 'SHOWDOWN') {
+        const myWin = mySeatIndex >= 0 && game.winners.some((w) => w.seatIndex === mySeatIndex);
+        pokerSfx.playWinPot(myWin);
+      }
+      prevPhaseRef.current = game.phase;
+    }
+  }, [game.phase, game.winners, mySeatIndex]);
+
+  useEffect(() => {
+    if (isMyTurn) {
+      pokerSfx.playYourTurn();
+    }
+  }, [isMyTurn, game.phase, game.currentBet]);
+
+  // Auto-runout when all active real players are All-In (driven by first occupied seat to prevent write races)
+  useEffect(() => {
+    if (
+      !currentUserUid ||
+      !game.autoRunout ||
+      game.phase === 'WAITING' ||
+      game.phase === 'SHOWDOWN'
+    ) {
+      return;
+    }
+    const leadSeat = occupiedPlayers[0];
+    if (!leadSeat || leadSeat.uid !== currentUserUid) return;
+
+    const timer = window.setTimeout(() => {
+      const next = advanceStreet(game);
+      setGame(next);
+      void savePokerTableState(POKER_ROOM_ID, currentUserUid, next, tableExistsInCloud);
+    }, 1150);
+
+    return () => window.clearTimeout(timer);
+  }, [game, currentUserUid, occupiedPlayers, tableExistsInCloud]);
+
+  const commitTableState = useCallback(
+    async (nextState: PokerGameState) => {
+      if (!currentUserUid) return;
+      setGame(nextState);
+      await savePokerTableState(POKER_ROOM_ID, currentUserUid, nextState, tableExistsInCloud);
+    },
+    [currentUserUid, tableExistsInCloud]
+  );
+
+  const handleToggleSound = useCallback(() => {
+    setSoundMuted((prev) => {
+      const next = !prev;
+      pokerSfx.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleRequestAdminChips = useCallback(async () => {
+    if (!currentUserUid) {
+      onOpenAuth();
+      return;
+    }
+    setBusyAction(true);
+    try {
+      await requestAdminChips(currentUserUid, heroName);
+      showNotice('Đã gửi yêu cầu nạp 10.000 chip khởi điểm đến Admin!');
+    } finally {
+      setBusyAction(false);
+    }
+  }, [currentUserUid, heroName, onOpenAuth, showNotice]);
+
+  const handleSitDown = useCallback(
+    async (seatIndex: number) => {
+      if (!currentUserUid) {
+        onOpenAuth();
+        return;
+      }
+      if (mySeatIndex >= 0) {
+        showNotice(`Bạn đang ngồi tại Ghế ${mySeatIndex + 1}.`);
+        return;
+      }
+      if (walletChips < BIG_BLIND) {
+        showNotice(
+          `Ví của bạn hiện có ${formatChips(walletChips)} chip (cần tối thiểu ${BIG_BLIND} chip). Hãy gửi yêu cầu để Admin nạp 10.000 chip khởi điểm.`
+        );
+        return;
+      }
+
+      setBusyAction(true);
+      try {
+        const buyIn = Math.min(walletChips, ADMIN_STARTING_CHIPS);
+        const remainingWallet = walletChips - buyIn;
+        const nextTable = seatRealPlayer(game, seatIndex, currentUserUid, heroName, buyIn);
+        await updateOwnPokerWalletChips(currentUserUid, heroName, remainingWallet);
+        await commitTableState(nextTable);
+        pokerSfx.playChipClink(true);
+        showNotice(`Đã ngồi vào Ghế ${seatIndex + 1} với ${formatChips(buyIn)} chip.`);
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [currentUserUid, mySeatIndex, walletChips, game, heroName, commitTableState, onOpenAuth, showNotice]
+  );
+
+  const handleStandUp = useCallback(async () => {
+    if (!currentUserUid || mySeatIndex < 0) return;
+    setBusyAction(true);
+    try {
+      const { nextState, refundedChips } = unseatRealPlayer(game, mySeatIndex);
+      await commitTableState(nextState);
+      if (refundedChips > 0) {
+        await updateOwnPokerWalletChips(currentUserUid, heroName, walletChips + refundedChips);
+      }
+      showNotice(`Đã đứng dậy và hoàn ${formatChips(refundedChips)} chip về ví.`);
+    } finally {
+      setBusyAction(false);
+    }
+  }, [currentUserUid, mySeatIndex, game, commitTableState, heroName, walletChips, showNotice]);
+
+  const handleTopUpFromWallet = useCallback(async () => {
+    if (!currentUserUid || mySeatIndex < 0 || walletChips <= 0) return;
+    if (game.phase !== 'WAITING' && game.phase !== 'SHOWDOWN') {
+      showNotice('Vui lòng đợi ván bài hiện tại kết thúc để mang thêm chip từ ví lên bàn.');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const addAmount = Math.min(walletChips, ADMIN_STARTING_CHIPS);
+      const nextTable = topUpSeatedPlayer(game, mySeatIndex, addAmount);
+      await updateOwnPokerWalletChips(currentUserUid, heroName, walletChips - addAmount);
+      await commitTableState(nextTable);
+      pokerSfx.playChipClink(true);
+      showNotice(`Đã mang thêm ${formatChips(addAmount)} chip từ ví lên bàn.`);
+    } finally {
+      setBusyAction(false);
+    }
+  }, [currentUserUid, mySeatIndex, walletChips, game, heroName, commitTableState, showNotice]);
+
+  const handleDealNewHand = useCallback(async () => {
+    if (!currentUserUid) return;
+    if (readyPlayersCount < 2) {
+      showNotice('Cần tối thiểu 2 người chơi thật có chip ngồi tại bàn để chia bài.');
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const next = startNewHand(game);
+      setDealingPulse((n) => n + 1);
+      await commitTableState(next);
+    } finally {
+      setBusyAction(false);
+    }
+  }, [currentUserUid, readyPlayersCount, game, commitTableState, showNotice]);
+
+  const handleHeroAction = useCallback(
+    async (action: PlayerActionType, customAmount?: number) => {
+      if (!isMyTurn || mySeatIndex < 0 || busyAction) return;
+      if (action === 'fold') pokerSfx.playFold();
+      else if (action === 'check') pokerSfx.playCheckTap();
+      else pokerSfx.playChipClink(action === 'raise' || action === 'allin');
+
+      setBusyAction(true);
+      try {
+        const next = applyPlayerAction(game, mySeatIndex, action, customAmount);
+        await commitTableState(next);
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [isMyTurn, mySeatIndex, busyAction, game, commitTableState]
+  );
+
+  const setRaisePreset = useCallback(
+    (target: number) => {
+      const rounded = Math.round(target / SMALL_BLIND) * SMALL_BLIND;
+      const clamped = Math.max(legalActions.minRaiseTo, Math.min(legalActions.maxRaiseTo, rounded));
+      setRaiseAmount(clamped);
+    },
+    [legalActions.minRaiseTo, legalActions.maxRaiseTo]
+  );
+
+  const shouldRevealSeatCards = (p: PokerPlayer) => {
+    if (p.uid === '') return false;
+    if (currentUserUid && p.uid === currentUserUid) return p.holeCards.length > 0;
+    return game.phase === 'SHOWDOWN' && !game.wonByFold && !p.folded && p.holeCards.length > 0;
+  };
+
+  const activePlayerName =
+    game.activeSeatIndex >= 0 ? game.players[game.activeSeatIndex]?.name : null;
+
+  const canDealNow =
+    mySeatIndex >= 0 &&
+    readyPlayersCount >= 2 &&
+    (game.phase === 'WAITING' || game.phase === 'SHOWDOWN');
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-40 flex flex-col bg-[#070D0B] text-[#F5F0E6] select-none overflow-hidden"
+    >
+      {/* Compact Room Control Bar */}
+      <header className="shrink-0 h-14 px-3 sm:px-5 border-b border-[#F5F0E6]/10 bg-[#0A1310] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onExitRoom}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5F0E6]/15 bg-[#F5F0E6]/[0.05] px-2.5 sm:px-3.5 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#F5F0E6]/12 transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">Rời bàn Poker</span>
+            <span className="sm:hidden">Thoát</span>
+          </button>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#F5F0E6] truncate">
+              <span className="text-[#F59E0B]">♠</span>
+              <span className="truncate">Phòng 01 · Poker 10 Người Thật</span>
+            </div>
+            <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5 tabular-nums truncate">
+              <span>Blinds {SMALL_BLIND}/{BIG_BLIND}</span>
+              <span>·</span>
+              <span>{occupiedPlayers.length}/10 ghế</span>
+              <span className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline text-[#10B981]">{PHASE_LABELS[game.phase]}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Player Wallet Chip Indicator */}
+          {currentUserUid ? (
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#F59E0B]/40 bg-[#18140C] px-2.5 py-1.5 text-xs tabular-nums">
+              <Wallet className="h-3.5 w-3.5 text-[#F59E0B] shrink-0" />
+              <span className="text-[#CBD5E1] hidden sm:inline">Ví:</span>
+              <span className="font-bold text-[#FDE68A]">{formatChips(walletChips)}</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#F59E0B]/55 bg-[#F59E0B]/20 px-3 py-1.5 text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/30 cursor-pointer"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>Đăng nhập</span>
+            </button>
+          )}
+
+          {mySeatIndex >= 0 && (
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => void handleStandUp()}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#F5F0E6]/15 bg-[#F5F0E6]/[0.04] px-2.5 py-2 text-xs text-[#CBD5E1] hover:border-rose-400/50 hover:text-rose-200 cursor-pointer disabled:opacity-45"
+              title="Đứng dậy và hoàn chip về ví"
+            >
+              <StandUpIcon className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Đứng dậy</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowHistoryDrawer((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+              showHistoryDrawer
+                ? 'border-[#F59E0B]/60 bg-[#F59E0B]/20 text-[#FDE68A]'
+                : 'border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.04] text-[#CBD5E1] hover:bg-[#F5F0E6]/10'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Nhật ký</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowRulesModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.04] px-2.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#F5F0E6]/10 transition-colors cursor-pointer"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[#F59E0B]" />
+            <span className="hidden sm:inline">Luật bài</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-label={soundMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            className="inline-flex items-center justify-center rounded-lg border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.04] p-2 text-[#CBD5E1] hover:bg-[#F5F0E6]/10 transition-colors cursor-pointer"
+          >
+            {soundMuted ? (
+              <VolumeX className="h-4 w-4 text-[#94A3B8]" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-[#10B981]" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Felt Arena */}
+      <main className="relative flex-1 min-h-0 flex flex-col justify-between overflow-y-auto md:overflow-hidden bg-[radial-gradient(ellipse_at_center,_#11241B_0%,_#070D0B_72%)]">
+        {/* Inline Toast Banner */}
+        <AnimatePresence>
+          {notice && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-full border border-[#F59E0B]/50 bg-[#121916]/95 px-4 py-1.5 text-xs text-[#FDE68A] shadow-xl whitespace-nowrap max-w-[92vw] truncate"
+            >
+              {notice}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ================= MOBILE LAYOUT (< md) ================= */}
+        <div className="md:hidden flex-1 flex flex-col gap-2.5 p-2.5 pb-4">
+          {/* Center Emerald Felt with 3D Female Dealer in the middle */}
+          <div className="rounded-[28px] border-[5px] border-[#3E2417] bg-[radial-gradient(ellipse_at_center,_#146C43_0%,_#0C4128_78%)] px-3 pt-1 pb-3.5 shadow-inner flex flex-col items-center gap-2">
+            {/* Glamorous Female Casino Dealer Centered */}
+            <div className="relative w-full flex flex-col items-center">
+              <Dealer3DStage
+                dealingPulse={dealingPulse}
+                activeSeatIndex={game.activeSeatIndex}
+                className="w-[132px] h-[168px] -mb-2.5"
+              />
+              <div className="relative z-10 rounded-full bg-[#081A12]/92 border border-[#F59E0B]/50 px-3 py-0.5 text-[11px] font-medium text-[#FDE68A] max-w-full truncate shadow">
+                {game.dealerMessage}
+              </div>
+            </div>
+
+            {/* Pot Display */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#081C13]/85 border border-[#F59E0B]/50 px-3 py-1 text-xs font-bold text-[#FDE68A] tabular-nums">
+                <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span>Pot: {formatChips(game.pot)}</span>
+              </div>
+              {game.potSlices.length > 1 &&
+                game.potSlices.map((s) => (
+                  <span
+                    key={s.name}
+                    className="text-[10px] text-[#CBD5E1] bg-[#081C13]/70 rounded-full px-2 py-0.5 tabular-nums"
+                  >
+                    {s.name}: {formatChips(s.amount)}
+                  </span>
+                ))}
+            </div>
+
+            {/* 5 Community Card Slots */}
+            <div className="flex items-center justify-center gap-1.5 pt-0.5">
+              {[0, 1, 2, 3, 4].map((idx) => {
+                const card = game.communityCards[idx];
+                return card ? (
+                  <PlayingCard
+                    key={card.id}
+                    card={card}
+                    size="sm"
+                    highlighted={game.phase === 'SHOWDOWN' && winningCardSet.has(card.id)}
+                    dimmed={
+                      game.phase === 'SHOWDOWN' &&
+                      winningCardSet.size > 0 &&
+                      !winningCardSet.has(card.id)
+                    }
+                    delay={idx < 3 ? idx * 0.08 : 0.05}
+                  />
+                ) : (
+                  <div
+                    key={idx}
+                    className="w-9 h-12 rounded-md border border-dashed border-[#F5F0E6]/22 bg-[#072617]/35"
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 10 Real-Player Seats Grid (2 columns on mobile, click empty seat to sit) */}
+          <div className="grid grid-cols-2 gap-2">
+            {game.players.map((p) => {
+              const occupied = p.uid !== '';
+              const isMe = Boolean(currentUserUid && p.uid === currentUserUid);
+              const isTurn = game.activeSeatIndex === p.seatIndex;
+              const isDealer = game.dealerIndex === p.seatIndex;
+              const isWinner = game.phase === 'SHOWDOWN' && p.wonAmount > 0;
+              const reveal = shouldRevealSeatCards(p);
+
+              if (!occupied) {
+                return (
+                  <button
+                    key={p.seatIndex}
+                    type="button"
+                    disabled={busyAction || mySeatIndex >= 0}
+                    onClick={() => void handleSitDown(p.seatIndex)}
+                    className="min-h-[64px] rounded-xl border border-dashed border-[#F5F0E6]/18 bg-[#0E1714]/70 px-3 py-2 flex items-center justify-center gap-1.5 text-xs text-[#94A3B8] hover:border-[#10B981]/60 hover:text-[#34D399] disabled:opacity-55 disabled:cursor-default transition-colors cursor-pointer"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Ghế {p.seatIndex + 1} · {mySeatIndex >= 0 ? 'Trống' : 'Ngồi vào'}
+                    </span>
+                  </button>
+                );
+              }
+
+              return (
+                <div
+                  key={p.seatIndex}
+                  className={`rounded-xl border px-2.5 py-2 transition-all ${
+                    isWinner
+                      ? 'border-[#F59E0B] bg-[#2C210B]'
+                      : isTurn
+                        ? 'border-[#10B981] bg-[#0D281E]'
+                        : isMe
+                          ? 'border-[#F59E0B]/45 bg-[#15201B]'
+                          : 'border-[#F5F0E6]/14 bg-[#101916]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="h-5 w-5 rounded-full text-[9px] font-bold text-white flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: p.avatarColor }}
+                      >
+                        {p.initials}
+                      </span>
+                      <span className="text-xs font-semibold truncate text-[#F5F0E6]">
+                        {p.name}
+                      </span>
+                    </div>
+                    {isDealer && (
+                      <span className="h-4 w-4 rounded-full bg-[#F59E0B] text-[#090D0B] text-[9px] font-black flex items-center justify-center shrink-0">
+                        D
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-1.5 flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold tabular-nums text-[#FDE68A]">
+                      {formatChips(p.chips)}
+                    </span>
+                    <div className="flex items-center -space-x-1">
+                      {p.holeCards.length > 0 && !p.folded && (
+                        <>
+                          <PlayingCard
+                            card={p.holeCards[0]}
+                            faceDown={!reveal}
+                            size="xs"
+                            highlighted={reveal && winningCardSet.has(p.holeCards[0].id)}
+                          />
+                          <PlayingCard
+                            card={p.holeCards[1]}
+                            faceDown={!reveal}
+                            size="xs"
+                            highlighted={reveal && winningCardSet.has(p.holeCards[1].id)}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {(isMe && myHandBadge) ? (
+                    <div className="mt-1 text-[10px] font-medium text-[#34D399] truncate">
+                      {myHandBadge}
+                    </div>
+                  ) : p.lastActionLabel ? (
+                    <div
+                      className={`mt-1 truncate rounded px-1.5 py-0.5 text-[9px] font-medium border text-center ${actionColorClass(
+                        p.lastActionKind
+                      )}`}
+                    >
+                      {isWinner ? `+${formatChips(p.wonAmount)}` : p.lastActionLabel}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ================= DESKTOP 10-MAX OVAL TABLE WITH CENTER 3D FEMALE DEALER (>= md) ================= */}
+        <div className="hidden md:flex flex-1 min-h-0 items-center justify-center px-8 py-4">
+          <div className="relative w-full max-w-[1160px] h-full min-h-[500px] max-h-[670px]">
+            {/* Mahogany Casino Rail & Emerald Felt */}
+            <div
+              className="absolute inset-x-[9%] inset-y-[12%] rounded-[240px] border-[14px] border-[#3C2216] shadow-[0_24px_70px_rgba(0,0,0,0.78),inset_0_0_0_2px_rgba(245,158,11,0.35)]"
+              style={{
+                background:
+                  'radial-gradient(ellipse at 50% 45%, #16653E 0%, #0F5132 52%, #093520 100%)',
+              }}
+            >
+              {/* Inner Gold Felt Ring */}
+              <div className="pointer-events-none absolute inset-4 rounded-[210px] border border-[#F59E0B]/20" />
+
+              {/* CENTER STAGE: 3D Glamorous Female Casino Dealer + Community Cards + Pot */}
+              <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
+                {/* Glamorous Female Dealer Portrait centered on the felt */}
+                <div className="relative -mt-10 flex flex-col items-center">
+                  <Dealer3DStage
+                    dealingPulse={dealingPulse}
+                    activeSeatIndex={game.activeSeatIndex}
+                    className="w-[154px] h-[196px]"
+                  />
+                  <div className="relative z-10 -mt-3 rounded-full border border-[#F59E0B]/50 bg-[#081A12]/92 px-4 py-1 text-xs text-[#FDE68A] shadow-lg max-w-[500px] truncate">
+                    {game.dealerMessage}
+                  </div>
+                </div>
+
+                {/* 5 Community Cards right in front of the 3D Dealer */}
+                <div className="mt-2.5 flex items-center justify-center gap-2">
+                  {[0, 1, 2, 3, 4].map((idx) => {
+                    const card = game.communityCards[idx];
+                    return card ? (
+                      <PlayingCard
+                        key={card.id}
+                        card={card}
+                        size="md"
+                        highlighted={game.phase === 'SHOWDOWN' && winningCardSet.has(card.id)}
+                        dimmed={
+                          game.phase === 'SHOWDOWN' &&
+                          winningCardSet.size > 0 &&
+                          !winningCardSet.has(card.id)
+                        }
+                        delay={idx < 3 ? idx * 0.08 : 0.05}
+                      />
+                    ) : (
+                      <div
+                        key={idx}
+                        className="w-11 h-[62px] sm:w-13 sm:h-[74px] rounded-lg border border-dashed border-[#F5F0E6]/20 bg-[#062415]/35 flex items-center justify-center"
+                      >
+                        <span className="text-[10px] uppercase tracking-wider text-[#F5F0E6]/18 font-serif">
+                          {idx < 3 ? 'Flop' : idx === 3 ? 'Turn' : 'River'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Pot & Side Pots Strip */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#F59E0B]/55 bg-[#081B12]/92 px-4 py-1 text-xs sm:text-sm font-bold text-[#FDE68A] tabular-nums shadow-lg">
+                    <Coins className="h-4 w-4 text-[#F59E0B]" />
+                    <span>Tổng Pot: {formatChips(game.pot)}</span>
+                  </div>
+                  {game.potSlices.length > 1 &&
+                    game.potSlices.map((slice) => (
+                      <span
+                        key={slice.name}
+                        className="rounded-full border border-[#F5F0E6]/15 bg-[#081B12]/80 px-2.5 py-1 text-[11px] text-[#CBD5E1] tabular-nums"
+                      >
+                        {slice.name}: {formatChips(slice.amount)}
+                      </span>
+                    ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 10 Real-Player Seats Around the Oval (Zero Bots!) */}
+            {game.players.map((p, idx) => {
+              const pos = DESKTOP_SEAT_POSITIONS[idx];
+              const occupied = p.uid !== '';
+              const isMe = Boolean(currentUserUid && p.uid === currentUserUid);
+              const isTurn = game.activeSeatIndex === p.seatIndex;
+              const isDealer = game.dealerIndex === p.seatIndex;
+              const isSB = game.sbIndex === p.seatIndex && game.phase === 'PREFLOP';
+              const isBB = game.bbIndex === p.seatIndex && game.phase === 'PREFLOP';
+              const isWinner = game.phase === 'SHOWDOWN' && p.wonAmount > 0;
+              const reveal = shouldRevealSeatCards(p);
+
+              if (!occupied) {
+                return (
+                  <div
+                    key={p.seatIndex}
+                    style={{ left: pos.left, top: pos.top }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 z-20"
+                  >
+                    <button
+                      type="button"
+                      disabled={busyAction || mySeatIndex >= 0}
+                      onClick={() => void handleSitDown(p.seatIndex)}
+                      className={`w-[126px] rounded-xl border border-dashed px-3 py-2.5 flex flex-col items-center justify-center gap-1 text-center transition-all ${
+                        mySeatIndex >= 0
+                          ? 'border-[#F5F0E6]/14 bg-[#0C1512]/72 text-[#64748B] cursor-default'
+                          : 'border-[#10B981]/45 bg-[#0C1C16]/88 text-[#A7F3D0] hover:border-[#34D399] hover:bg-[#102B21] hover:scale-105 cursor-pointer shadow-lg'
+                      }`}
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      <span className="text-[11px] font-semibold">
+                        {mySeatIndex >= 0 ? `Ghế ${idx + 1} trống` : `Ngồi Ghế ${idx + 1}`}
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={p.seatIndex}
+                  style={{ left: pos.left, top: pos.top }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center"
+                >
+                  {/* Bet chip badge pushed toward center pot */}
+                  {p.betThisStreet > 0 && (
+                    <div
+                      className={`absolute ${pos.betOffset} whitespace-nowrap inline-flex items-center gap-1 rounded-full bg-[#091811]/95 border border-[#F59E0B]/60 px-2.5 py-0.5 text-[10px] font-bold text-[#FDE68A] tabular-nums shadow z-30`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+                      {formatChips(p.betThisStreet)}
+                    </div>
+                  )}
+
+                  {/* Hole Cards tucked above seat plate */}
+                  <div className="flex items-center -space-x-2 mb-[-10px] z-10 h-12">
+                    {p.holeCards.length > 0 && !p.folded && (
+                      <>
+                        <PlayingCard
+                          card={p.holeCards[0]}
+                          faceDown={!reveal}
+                          size={isMe ? 'md' : 'sm'}
+                          highlighted={reveal && winningCardSet.has(p.holeCards[0].id)}
+                          dimmed={
+                            reveal &&
+                            winningCardSet.size > 0 &&
+                            !winningCardSet.has(p.holeCards[0].id)
+                          }
+                        />
+                        <PlayingCard
+                          card={p.holeCards[1]}
+                          faceDown={!reveal}
+                          size={isMe ? 'md' : 'sm'}
+                          highlighted={reveal && winningCardSet.has(p.holeCards[1].id)}
+                          dimmed={
+                            reveal &&
+                            winningCardSet.size > 0 &&
+                            !winningCardSet.has(p.holeCards[1].id)
+                          }
+                        />
+                      </>
+                    )}
+                  </div>
+
+                  {/* Occupied Player Plate */}
+                  <div
+                    className={`relative z-20 w-[144px] rounded-xl border px-2.5 py-1.5 shadow-xl transition-all ${
+                      isWinner
+                        ? 'border-[#F59E0B] bg-[#2D220A] ring-2 ring-[#F59E0B]/65'
+                        : isTurn
+                          ? 'border-[#10B981] bg-[#0D2A20] ring-2 ring-[#10B981]/50'
+                          : isMe
+                            ? 'border-[#F59E0B]/55 bg-[#121F1A]/95'
+                            : p.folded
+                              ? 'border-[#F5F0E6]/10 bg-[#0D1411]/85 opacity-55'
+                              : 'border-[#F5F0E6]/16 bg-[#101916]/95'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="h-5 w-5 rounded-full text-[9px] font-bold text-white flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: p.avatarColor }}
+                        >
+                          {p.initials}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#F5F0E6] truncate">
+                          {p.name}
+                          {isMe ? ' (Bạn)' : ''}
+                        </span>
+                      </div>
+
+                      {isDealer ? (
+                        <span className="h-4 w-4 rounded-full bg-[#F59E0B] text-[#090D0B] text-[9px] font-black flex items-center justify-center shrink-0">
+                          D
+                        </span>
+                      ) : isSB || isBB ? (
+                        <span className="rounded bg-[#1E293B] border border-[#F59E0B]/35 px-1 text-[8px] font-bold text-[#FDE68A] shrink-0">
+                          {isSB ? 'SB' : 'BB'}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-0.5 flex items-center justify-between text-[10px]">
+                      <span className="tabular-nums font-bold text-[#FDE68A]">
+                        {formatChips(p.chips)} chip
+                      </span>
+                      {isTurn && <span className="text-[#34D399] font-medium">Tới lượt</span>}
+                    </div>
+
+                    {isMe && myHandBadge && !isWinner ? (
+                      <div className="mt-1 truncate rounded bg-[#0A261B] border border-[#10B981]/35 px-1.5 py-0.5 text-[10px] font-medium text-[#34D399] text-center">
+                        {myHandBadge}
+                      </div>
+                    ) : isWinner || p.lastActionLabel || (reveal && p.showdownHand) ? (
+                      <div
+                        className={`mt-1 truncate rounded px-1.5 py-0.5 text-[10px] font-semibold border text-center ${
+                          isWinner
+                            ? 'bg-[#F59E0B] text-[#0B0F0D] border-[#FDE68A]'
+                            : actionColorClass(p.lastActionKind)
+                        }`}
+                      >
+                        {isWinner
+                          ? `🏆 +${formatChips(p.wonAmount)}`
+                          : reveal && p.showdownHand
+                            ? p.showdownHand.categoryName
+                            : p.lastActionLabel}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Floating Action History Drawer */}
+        <AnimatePresence>
+          {showHistoryDrawer && (
+            <motion.aside
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 24 }}
+              className="absolute right-3 top-3 bottom-3 z-30 w-72 rounded-2xl border border-[#F5F0E6]/15 bg-[#0C1411]/95 p-4 shadow-2xl flex flex-col"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#F5F0E6]/10">
+                <span className="text-xs font-semibold text-[#FDE68A] flex items-center gap-1.5">
+                  <History className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  Nhật ký bàn (Ván #{game.handNumber})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHistoryDrawer(false)}
+                  className="p-1 text-[#94A3B8] hover:text-[#F5F0E6] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 flex-1 overflow-y-auto space-y-2 pr-1 text-xs">
+                {game.actionLog.length === 0 ? (
+                  <p className="text-[#94A3B8]">Chưa có lịch sử ván bài.</p>
+                ) : (
+                  game.actionLog.map((entry, idx) => (
+                    <div
+                      key={`${idx}-${entry}`}
+                      className="rounded-lg bg-[#131F1B] border border-[#F5F0E6]/8 px-2.5 py-2 text-[#CBD5E1] leading-snug"
+                    >
+                      {entry}
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
+      </main>
+
+      {/* Bottom Interactive Control Dock */}
+      <footer className="shrink-0 border-t border-[#F5F0E6]/12 bg-[#0A1310] px-3 sm:px-6 py-3">
+        <div className="mx-auto max-w-5xl">
+          {/* Case A: Guest needs to sign in */}
+          {!currentUserUid ? (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm text-[#CBD5E1]">
+                Đăng nhập tài khoản để nhận ví 10.000 chip khởi điểm từ Admin và ngồi vào bàn chơi cùng mọi người.
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#F59E0B] px-5 py-2 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#FBBF24] cursor-pointer whitespace-nowrap"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Đăng nhập ngay</span>
+              </button>
+            </div>
+          ) : isMyTurn ? (
+            /* Case B: Active Turn Betting Controls */
+            <div className="flex flex-col gap-2.5">
+              {legalActions.canRaise && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#F5F0E6]/8">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setRaisePreset(legalActions.minRaiseTo)}
+                      className="rounded-lg border border-[#F5F0E6]/15 bg-[#15221D] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 cursor-pointer"
+                    >
+                      Min ({formatChips(legalActions.minRaiseTo)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRaisePreset(game.currentBet + Math.round(game.pot * 0.5))}
+                      className="rounded-lg border border-[#F5F0E6]/15 bg-[#15221D] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 cursor-pointer"
+                    >
+                      1/2 Pot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRaisePreset(game.currentBet + game.pot)}
+                      className="rounded-lg border border-[#F5F0E6]/15 bg-[#15221D] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 cursor-pointer"
+                    >
+                      Pot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRaiseAmount(legalActions.maxRaiseTo)}
+                      className="rounded-lg border border-[#EF4444]/40 bg-[#7F1D1D]/45 px-2.5 py-1 text-[11px] font-semibold text-[#FECACA] hover:bg-[#991B1B]/65 cursor-pointer"
+                    >
+                      All-In ({formatChips(legalActions.maxRaiseTo)})
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 flex-1 min-w-[180px] max-w-xs">
+                    <input
+                      type="range"
+                      min={legalActions.minRaiseTo}
+                      max={legalActions.maxRaiseTo}
+                      step={SMALL_BLIND}
+                      value={raiseAmount}
+                      onChange={(e) => setRaiseAmount(Number(e.target.value))}
+                      className="w-full accent-[#F59E0B] cursor-pointer"
+                    />
+                    <span className="text-xs font-bold text-[#FDE68A] tabular-nums w-20 text-right shrink-0">
+                      {formatChips(raiseAmount)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleHeroAction('fold')}
+                  className="min-h-[46px] rounded-xl border border-[#EF4444]/40 bg-[#451414] px-3 py-2.5 text-xs sm:text-sm font-bold text-[#FECACA] hover:bg-[#5E1A1A] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  Bỏ bài (Fold)
+                </button>
+
+                {legalActions.canCheck ? (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleHeroAction('check')}
+                    className="min-h-[46px] rounded-xl border border-[#10B981]/50 bg-[#0D4A35] px-3 py-2.5 text-xs sm:text-sm font-bold text-[#D1FAE5] hover:bg-[#116347] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    Xem bài (Check)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleHeroAction('call')}
+                    className="min-h-[46px] rounded-xl border border-[#10B981]/60 bg-[#047857] px-3 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#059669] disabled:opacity-50 transition-colors cursor-pointer tabular-nums"
+                  >
+                    {mySeat && legalActions.callAmount >= mySeat.chips
+                      ? `Theo All-In (${formatChips(legalActions.callAmount)})`
+                      : `Theo (${formatChips(legalActions.callAmount)})`}
+                  </button>
+                )}
+
+                {legalActions.canRaise ? (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() =>
+                      void handleHeroAction(
+                        raiseAmount >= legalActions.maxRaiseTo ? 'allin' : 'raise',
+                        raiseAmount
+                      )
+                    }
+                    className="min-h-[46px] rounded-xl border border-[#F59E0B]/70 bg-[#D97706] px-3 py-2.5 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#F59E0B] disabled:opacity-50 transition-colors cursor-pointer tabular-nums"
+                  >
+                    {raiseAmount >= legalActions.maxRaiseTo
+                      ? `ALL-IN (${formatChips(legalActions.maxRaiseTo)})`
+                      : legalActions.isBet
+                        ? `Cược ${formatChips(raiseAmount)}`
+                        : `Tố lên ${formatChips(raiseAmount)}`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="min-h-[46px] rounded-xl border border-[#F5F0E6]/10 bg-[#141E1A] px-3 py-2.5 text-xs sm:text-sm font-medium text-[#64748B] cursor-not-allowed"
+                  >
+                    Không thể tố thêm
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Case C: Lobby / Waiting / Request Admin Chips / Deal Next Hand */
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#CBD5E1] min-w-0">
+                {game.phase === 'SHOWDOWN' ? (
+                  <Trophy className="h-4 w-4 text-[#F59E0B] shrink-0" />
+                ) : (
+                  <Users className="h-4 w-4 text-[#10B981] shrink-0" />
+                )}
+                <span className="truncate">
+                  {game.phase === 'SHOWDOWN' && game.winners.length > 0
+                    ? `Thắng ván: ${game.winners
+                        .map((w) => `${w.playerName} (+${formatChips(w.amount)})`)
+                        .join(' · ')}`
+                    : game.autoRunout
+                      ? 'Các người chơi đã All-In — Nữ Dealer đang lật các lá bài chung...'
+                      : activePlayerName
+                        ? `Đang chờ lượt của ${activePlayerName}...`
+                        : mySeatIndex < 0
+                          ? walletChips < BIG_BLIND
+                            ? 'Ví chưa đủ chip — Chip khởi điểm 10.000 sẽ do Admin nạp.'
+                            : 'Chạm vào một ghế trống trên bàn để ngồi tham gia chơi.'
+                          : readyPlayersCount < 2
+                            ? `Đang chờ thêm người chơi thật (${readyPlayersCount}/10 sẵn sàng · cần tối thiểu 2 người).`
+                            : 'Đã đủ người chơi thật tại bàn — sẵn sàng chia bài!'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {/* Admin Chip Top-Up Request when wallet & table stack are low */}
+                {walletChips < BIG_BLIND && (!mySeat || mySeat.chips < BIG_BLIND) && (
+                  <button
+                    type="button"
+                    disabled={busyAction || Boolean(wallet?.chipRequestPending)}
+                    onClick={() => void handleRequestAdminChips()}
+                    className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/55 bg-[#F59E0B]/18 px-4 py-2 text-xs font-semibold text-[#FDE68A] hover:bg-[#F59E0B]/28 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>
+                      {wallet?.chipRequestPending
+                        ? 'Đã gửi yêu cầu · Chờ Admin nạp 10.000 chip'
+                        : 'Yêu cầu Admin nạp 10.000 chip'}
+                    </span>
+                  </button>
+                )}
+
+                {/* Bring Admin-funded wallet chips onto table between hands */}
+                {mySeatIndex >= 0 &&
+                  walletChips > 0 &&
+                  (game.phase === 'WAITING' || game.phase === 'SHOWDOWN') && (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleTopUpFromWallet()}
+                      className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/45 bg-[#1B170D] px-3.5 py-2 text-xs font-medium text-[#FDE68A] hover:bg-[#2A2211] cursor-pointer whitespace-nowrap"
+                    >
+                      <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
+                      <span>Mang chip từ ví (+{formatChips(Math.min(walletChips, ADMIN_STARTING_CHIPS))})</span>
+                    </button>
+                  )}
+
+                {/* Deal Hand Button when >= 2 real players are seated */}
+                {canDealNow && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleDealNewHand()}
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#041B12] hover:bg-[#34D399] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Dealer Chia Ván Mới</span>
+                  </button>
+                )}
+
+                {!canDealNow && mySeatIndex >= 0 && game.phase === 'WAITING' && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8]">
+                    <ShieldCheck className="h-4 w-4 text-[#10B981]" />
+                    <span>Blinds {SMALL_BLIND}/{BIG_BLIND}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </footer>
+
+      {/* Texas Hold'em Rules & Hand Rankings Modal */}
+      <AnimatePresence>
+        {showRulesModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowRulesModal(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[85vh] rounded-2xl border border-[#F5F0E6]/15 bg-[#101815] shadow-2xl flex flex-col overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-[#F5F0E6]/10 flex items-center justify-between">
+                <div>
+                  <h2 className="font-serif text-xl text-[#F5F0E6]">
+                    Luật Chơi &amp; Thứ Tự Bài Texas Hold&apos;em
+                  </h2>
+                  <p className="text-xs text-[#94A3B8]">
+                    Bàn 10 người thật · Khởi điểm 10.000 chip (Admin nạp) · Blinds {SMALL_BLIND}/{BIG_BLIND}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRulesModal(false)}
+                  className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#F5F0E6]/10 hover:text-white cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-5 text-xs sm:text-sm text-[#CBD5E1]">
+                <div className="rounded-xl border border-[#F59E0B]/25 bg-[#18231E] p-4 space-y-2 leading-relaxed">
+                  <div className="font-semibold text-[#FDE68A]">Quy định bàn chơi</div>
+                  <p>
+                    1. <strong>100% người chơi thật</strong> (không có bot mô phỏng). Cần tối thiểu 2 người ngồi vào bàn để Nữ Dealer bắt đầu chia bài.
+                  </p>
+                  <p>
+                    2. <strong>Chip khởi điểm 10.000</strong> do Admin cấp trực tiếp vào ví của từng tài khoản. Mức mù bắt buộc <strong>Small Blind 50</strong> · <strong>Big Blind 100</strong>.
+                  </p>
+                  <p>
+                    3. Trải qua 4 vòng cược chuẩn: <strong>Pre-Flop</strong> → <strong>Flop</strong> (3 lá chung) → <strong>Turn</strong> → <strong>River</strong> → <strong>Showdown</strong> (hỗ trợ đầy đủ Pot Chính / Pot Phụ khi All-In).
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="font-semibold text-[#F5F0E6]">Thứ tự mạnh yếu từ cao đến thấp</div>
+                  <div className="divide-y divide-[#F5F0E6]/8 rounded-xl border border-[#F5F0E6]/10 bg-[#0C1310] overflow-hidden">
+                    {HAND_RANKINGS_GUIDE.map((item) => (
+                      <div
+                        key={item.rank}
+                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                      >
+                        <div>
+                          <span className="font-bold text-[#F59E0B] mr-2">#{item.rank}</span>
+                          <span className="font-semibold text-[#F5F0E6]">{item.name}</span>
+                          <p className="text-[11px] text-[#94A3B8] mt-0.5">{item.desc}</p>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-[#FDE68A] bg-[#16231D] px-2.5 py-1 rounded-md shrink-0 self-start sm:self-center">
+                          {item.example}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}

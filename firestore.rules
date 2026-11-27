@@ -1,0 +1,475 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nhatnam18496@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidSanctuary(sid) {
+      return sid is string && sid in ['taize', 'rio', 'notredame', 'assisi'];
+    }
+
+    function isValidCenterpiece(cid) {
+      return cid is string && cid in ['jesus_grace', 'virgin_mary', 'sacred_heart', 'taize_cross', 'taize_peace', 'crucifix_altar', 'saint_joseph'];
+    }
+
+    function isValidLightingMood(mood) {
+      return mood is string && mood in ['warm', 'golden', 'sapphire', 'moonlight'];
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap — No existing()/diff() here)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.role is string && data.role in ['member', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(data) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'robeColor', 'skinTone', 'hairColor',
+          'hairStyle', 'posture', 'sanctuaryId', 'activeScheduleId',
+          'isAttending', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
+          'skinTone', 'hairColor', 'hairStyle', 'posture', 'sanctuaryId',
+          'activeScheduleId', 'isAttending', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+        && data.robeColor is string && data.robeColor in ['ivory', 'indigo', 'amber', 'forest', 'burgundy', 'slate']
+        && (!('outfitStyle' in data) || (data.outfitStyle is string && data.outfitStyle in ['robe', 'casual', 'coat', 'aodai']))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['gold', 'ivory', 'crimson', 'sky', 'forest', 'rose']))
+        && (!('bodyScale' in data) || (data.bodyScale is string && data.bodyScale in ['compact', 'standard', 'tall']))
+        && data.skinTone is string && data.skinTone in ['fair', 'warm', 'olive', 'tan', 'deep']
+        && data.hairColor is string && data.hairColor in ['obsidian', 'chestnut', 'auburn', 'silver', 'golden']
+        && data.hairStyle is string && data.hairStyle in ['short', 'long', 'bun', 'parted', 'hooded']
+        && data.posture is string && data.posture in ['seated', 'kneeling', 'standing', 'candle']
+        && isValidSanctuary(data.sanctuaryId)
+        && data.activeScheduleId is string && data.activeScheduleId.size() <= 128
+        && (data.activeScheduleId == '' || isValidId(data.activeScheduleId))
+        && data.isAttending is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchedule(data) {
+      return data.keys().hasAll([
+          'title', 'titleEn', 'sanctuaryId', 'chantId', 'startTime', 'endTime',
+          'daysLabel', 'hostNote', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'titleEn', 'sanctuaryId', 'chantId', 'scheduledDate', 'startTime', 'endTime',
+          'daysLabel', 'hostNote', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 100
+        && isValidSanctuary(data.sanctuaryId)
+        && data.chantId is string && data.chantId.size() >= 2 && data.chantId.size() <= 64
+        && (!('scheduledDate' in data) || (data.scheduledDate is string && data.scheduledDate.size() == 10 && data.scheduledDate.matches('^[0-9]{4}-[0-1][0-9]-[0-3][0-9]$')))
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10
+        && data.startTime.matches('^[0-2][0-9]:[0-5][0-9]$')
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10
+        && data.endTime.matches('^[0-2][0-9]:[0-5][0-9]$')
+        && data.daysLabel is string && data.daysLabel.size() >= 1 && data.daysLabel.size() <= 60
+        && data.hostNote is string && data.hostNote.size() <= 200
+        && data.status is string && data.status in ['scheduled', 'live', 'ended']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntention(data) {
+      return data.keys().hasAll(['uid', 'characterName', 'text', 'sanctuaryId', 'visibility', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'characterName', 'text', 'sanctuaryId', 'visibility', 'createdAt'])
+        && isValidId(data.uid)
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+        && data.text is string && data.text.size() >= 2 && data.text.size() <= 180
+        && isValidSanctuary(data.sanctuaryId)
+        && data.visibility is string && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSanctuaryConfig(data) {
+      return data.keys().hasAll([
+          'sanctuaryId', 'name', 'nameEn', 'subtitle', 'subtitleEn',
+          'centerpieceId', 'lightingMood', 'visibility', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sanctuaryId', 'name', 'nameEn', 'subtitle', 'subtitleEn',
+          'centerpieceId', 'lightingMood', 'visibility', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSanctuary(data.sanctuaryId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.nameEn is string && data.nameEn.size() >= 2 && data.nameEn.size() <= 80
+        && data.subtitle is string && data.subtitle.size() >= 2 && data.subtitle.size() <= 180
+        && data.subtitleEn is string && data.subtitleEn.size() >= 2 && data.subtitleEn.size() <= 180
+        && isValidCenterpiece(data.centerpieceId)
+        && isValidLightingMood(data.lightingMood)
+        && data.visibility is string && data.visibility == 'public'
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPokerWallet(data) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'chips', 'totalAdminGranted',
+          'chipRequestPending', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'chips', 'totalAdminGranted',
+          'chipRequestPending', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+        && data.chips is number && data.chips >= 0 && data.chips <= 10000000
+        && data.totalAdminGranted is number && data.totalAdminGranted >= 0 && data.totalAdminGranted <= 100000000
+        && data.chipRequestPending is bool
+        && data.visibility is string && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPokerTable(data) {
+      return data.keys().hasAll([
+          'roomId', 'visibility', 'phase', 'handNumber', 'smallBlind', 'bigBlind',
+          'dealerIndex', 'sbIndex', 'bbIndex', 'activeSeatIndex', 'currentBet',
+          'minRaise', 'pot', 'autoRunout', 'wonByFold', 'communityCards', 'deck',
+          'seats', 'winners', 'winningCardIds', 'dealerMessage', 'actionLog',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'visibility', 'phase', 'handNumber', 'smallBlind', 'bigBlind',
+          'dealerIndex', 'sbIndex', 'bbIndex', 'activeSeatIndex', 'currentBet',
+          'minRaise', 'pot', 'autoRunout', 'wonByFold', 'communityCards', 'deck',
+          'seats', 'winners', 'winningCardIds', 'dealerMessage', 'actionLog',
+          'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.roomId) && data.roomId.size() <= 64
+        && data.visibility is string && data.visibility == 'public'
+        && data.phase is string && data.phase in ['WAITING', 'PREFLOP', 'FLOP', 'TURN', 'RIVER', 'SHOWDOWN']
+        && data.handNumber is number && data.handNumber >= 0 && data.handNumber <= 10000000
+        && data.smallBlind is number && data.smallBlind >= 1 && data.smallBlind <= 100000
+        && data.bigBlind is number && data.bigBlind >= 2 && data.bigBlind <= 200000
+        && data.dealerIndex is number && data.dealerIndex >= -1 && data.dealerIndex <= 9
+        && data.sbIndex is number && data.sbIndex >= -1 && data.sbIndex <= 9
+        && data.bbIndex is number && data.bbIndex >= -1 && data.bbIndex <= 9
+        && data.activeSeatIndex is number && data.activeSeatIndex >= -1 && data.activeSeatIndex <= 9
+        && data.currentBet is number && data.currentBet >= 0 && data.currentBet <= 100000000
+        && data.minRaise is number && data.minRaise >= 0 && data.minRaise <= 100000000
+        && data.pot is number && data.pot >= 0 && data.pot <= 100000000
+        && data.autoRunout is bool
+        && data.wonByFold is bool
+        && data.communityCards is list && data.communityCards.size() <= 5
+        && (data.communityCards.size() == 0 || data.communityCards[0] is map)
+        && data.deck is list && data.deck.size() <= 52
+        && (data.deck.size() == 0 || data.deck[0] is map)
+        && data.seats is list && data.seats.size() == 10 && data.seats[0] is map
+        && data.winners is list && data.winners.size() <= 10
+        && (data.winners.size() == 0 || data.winners[0] is map)
+        && data.winningCardIds is list && data.winningCardIds.size() <= 10
+        && (data.winningCardIds.size() == 0 || data.winningCardIds[0] is string)
+        && data.dealerMessage is string && data.dealerMessage.size() <= 260
+        && data.actionLog is list && data.actionLog.size() <= 14
+        && (data.actionLog.size() == 0 || data.actionLog[0] is string)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.grantedAt is timestamp;
+    }
+
+    // =========================================================================
+    // /users/{userId} — Strict PII Isolation
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && (incoming().role == 'member' || (incoming().role == 'admin' && isAdmin()))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /characters/{userId} — Public 3D Prayer Attendees (Zero PII)
+    // =========================================================================
+    match /characters/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || existing().isAttending == true || isAdmin());
+      allow list: if isSignedIn() && resource.data.isAttending == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidCharacter(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().activeScheduleId == '' || exists(/databases/$(database)/documents/schedules/$(incoming().activeScheduleId)));
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidCharacter(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().activeScheduleId == '' || exists(/databases/$(database)/documents/schedules/$(incoming().activeScheduleId)))
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'characterName', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
+            'skinTone', 'hairColor', 'hairStyle', 'posture', 'sanctuaryId',
+            'activeScheduleId', 'isAttending', 'updatedAt'
+          ])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'characterName', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
+            'skinTone', 'hairColor', 'hairStyle', 'posture', 'sanctuaryId',
+            'activeScheduleId', 'isAttending', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // /schedules/{scheduleId} — Admin-Controlled Prayer Sessions
+    // =========================================================================
+    match /schedules/{scheduleId} {
+      allow get: if isSignedIn() && isValidId(scheduleId) && existing().status in ['scheduled', 'live', 'ended'];
+      allow list: if isSignedIn() && resource.data.status in ['scheduled', 'live', 'ended'];
+
+      allow create: if isVerifiedUser()
+        && isValidId(scheduleId)
+        && isValidSchedule(incoming())
+        && isAdmin()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(scheduleId)
+        && isValidSchedule(incoming())
+        && isAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'titleEn', 'sanctuaryId', 'chantId', 'scheduledDate', 'startTime', 'endTime',
+          'daysLabel', 'hostNote', 'status', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(scheduleId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /sanctuary_configs/{sanctuaryId} — Admin-Customizable 3D Landmarks & Statues
+    // =========================================================================
+    match /sanctuary_configs/{sanctuaryId} {
+      allow get: if isSignedIn() && isValidSanctuary(sanctuaryId) && existing().visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidSanctuary(sanctuaryId)
+        && isValidSanctuaryConfig(incoming())
+        && isAdmin()
+        && incoming().sanctuaryId == sanctuaryId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidSanctuary(sanctuaryId)
+        && isValidSanctuaryConfig(incoming())
+        && isAdmin()
+        && incoming().sanctuaryId == existing().sanctuaryId
+        && incoming().visibility == existing().visibility
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'nameEn', 'subtitle', 'subtitleEn',
+          'centerpieceId', 'lightingMood', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidSanctuary(sanctuaryId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /poker_wallets/{userId} — Admin-Funded Poker Chip Wallets (Zero PII)
+    // =========================================================================
+    match /poker_wallets/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidPokerWallet(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().chips == 0 && incoming().totalAdminGranted == 0)
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidPokerWallet(incoming())
+        && incoming().uid == existing().uid
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'characterName', 'chips', 'totalAdminGranted', 'chipRequestPending', 'updatedAt'
+          ])) ||
+          (isOwner(userId) && incoming().totalAdminGranted == existing().totalAdminGranted
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'chipRequestPending', 'updatedAt'
+            ])) ||
+          (isOwner(userId) && existing().totalAdminGranted > 0
+            && incoming().totalAdminGranted == existing().totalAdminGranted
+            && incoming().chips <= existing().chips + 200000
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'chips', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /poker_tables/{roomId} — Shared 10-Seat Real-Player Poker Table
+    // =========================================================================
+    match /poker_tables/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && existing().visibility == 'public';
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidPokerTable(incoming())
+        && incoming().roomId == roomId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidPokerTable(incoming())
+        && incoming().roomId == existing().roomId
+        && incoming().visibility == existing().visibility
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'phase', 'handNumber', 'smallBlind', 'bigBlind',
+          'dealerIndex', 'sbIndex', 'bbIndex', 'activeSeatIndex',
+          'currentBet', 'minRaise', 'pot', 'autoRunout', 'wonByFold',
+          'communityCards', 'deck', 'seats', 'winners', 'winningCardIds',
+          'dealerMessage', 'actionLog', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(roomId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /intentions/{intentionId} — Public Community Prayer Candles
+    // =========================================================================
+    match /intentions/{intentionId} {
+      allow get: if isSignedIn() && isValidId(intentionId) && existing().visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(intentionId)
+        && isValidIntention(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() && isValidId(intentionId) && (isOwner(existing().uid) || isAdmin());
+    }
+
+    // =========================================================================
+    // /admins/{userId} — Trusted Admin Role Registry
+    // =========================================================================
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isBootstrapAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidAdminGrant(incoming())
+        && isBootstrapAdmin()
+        && incoming().uid == userId
+        && incoming().grantedAt == request.time;
+
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isBootstrapAdmin();
+    }
+  }
+}

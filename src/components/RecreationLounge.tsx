@@ -1,0 +1,372 @@
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarClock,
+  Clock,
+  Lock,
+  Play,
+  Spade,
+} from 'lucide-react';
+import {
+  SACRED_CENTERPIECES,
+  SANCTUARIES,
+  type SacredCenterpieceId,
+  type SanctuaryConfig,
+  type SanctuaryId,
+} from '../data/prayers';
+import type { CharacterDoc, PrayerScheduleDoc } from '../firebase/firestoreService';
+import {
+  getScheduleAvailability,
+  sortSchedulesByDateTime,
+} from '../utils/scheduleTime';
+import { PokerRoom } from './PokerRoom';
+
+interface RecreationLoungeProps {
+  currentUserUid: string | null;
+  schedules: PrayerScheduleDoc[];
+  resolvedSanctuaries: SanctuaryConfig[];
+  sanctuaryCenterpieces: Record<SanctuaryId, SacredCenterpieceId>;
+  userCharacter: CharacterDoc | null;
+  onOpenAuth: () => void;
+  onEnterCommunityPrayer: (schedule?: PrayerScheduleDoc) => void;
+  onReturnHub: () => void;
+}
+
+interface GameRoomMeta {
+  id: 'room-1' | 'room-2' | 'room-3' | 'room-4';
+  roomNumber: string;
+  titleVi: string;
+  subtitleEn: string;
+  playersLabel: string;
+  descriptionVi: string;
+  detailsLine: string;
+  status: 'active' | 'pending';
+}
+
+const GAME_ROOMS: GameRoomMeta[] = [
+  {
+    id: 'room-1',
+    roomNumber: 'Phòng 01',
+    titleVi: 'Poker Texas Hold’em (10 Người)',
+    subtitleEn: 'No-Limit Hold’em · VIP Dealer',
+    playersLabel: '10 ghế người chơi thật',
+    descriptionVi:
+      'Bàn Poker 10 ghế dành riêng cho người chơi thật (không bot mô phỏng) với Nữ Dealer quyến rũ chia bài ngay giữa bàn theo đúng luật Poker Online: Pre-Flop, Flop, Turn, River và Showdown.',
+    detailsLine: 'Blinds 50/100 · Khởi điểm 10.000 chip (Admin nạp)',
+    status: 'active',
+  },
+  {
+    id: 'room-2',
+    roomNumber: 'Phòng 02',
+    titleVi: 'Phòng Chơi 2 · Đang Phát Triển',
+    subtitleEn: 'Pending Room',
+    playersLabel: 'Sắp mở cửa',
+    descriptionVi:
+      'Phòng chơi riêng biệt thứ 2 hiện đang ở trạng thái Pending để phát triển trò chơi mới trong phiên bản tiếp theo.',
+    detailsLine: 'Trạng thái: Pending · Phát triển sau',
+    status: 'pending',
+  },
+  {
+    id: 'room-3',
+    roomNumber: 'Phòng 03',
+    titleVi: 'Phòng Chơi 3 · Đang Phát Triển',
+    subtitleEn: 'Pending Room',
+    playersLabel: 'Sắp mở cửa',
+    descriptionVi:
+      'Phòng chơi riêng biệt thứ 3 hiện đang ở trạng thái Pending để mở rộng khu vui chơi cho cộng đoàn.',
+    detailsLine: 'Trạng thái: Pending · Phát triển sau',
+    status: 'pending',
+  },
+  {
+    id: 'room-4',
+    roomNumber: 'Phòng 04',
+    titleVi: 'Phòng Chơi 4 · Đang Phát Triển',
+    subtitleEn: 'Pending Room',
+    playersLabel: 'Sắp mở cửa',
+    descriptionVi:
+      'Phòng chơi riêng biệt thứ 4 hiện đang ở trạng thái Pending và sẽ sớm được hoàn thiện sau.',
+    detailsLine: 'Trạng thái: Pending · Phát triển sau',
+    status: 'pending',
+  },
+];
+
+export function RecreationLounge({
+  currentUserUid,
+  schedules,
+  resolvedSanctuaries,
+  sanctuaryCenterpieces,
+  userCharacter,
+  onOpenAuth,
+  onEnterCommunityPrayer,
+  onReturnHub,
+}: RecreationLoungeProps) {
+  const [activeRoom, setActiveRoom] = useState<'lobby' | 'poker'>('lobby');
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNow(new Date());
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const sortedSchedules = sortSchedulesByDateTime(schedules, now);
+  const upcomingSchedules = sortedSchedules
+    .filter((s) => getScheduleAvailability(s, now).state !== 'ended')
+    .slice(0, 3);
+
+  const primarySchedule = upcomingSchedules[0] ?? sortedSchedules[0] ?? null;
+
+  return (
+    <>
+      <motion.main
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 8 }}
+        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+        className="fixed inset-0 z-10 overflow-y-auto bg-[#0D0B0A] text-[#F5F0E6] py-6 sm:py-10 px-4 sm:px-8"
+      >
+        <div className="mx-auto max-w-6xl space-y-8">
+          {/* Minimal Back Link Only (No Top Header Bar) */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={onReturnHub}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5F0E6]/14 bg-[#14100E] px-3.5 py-2 text-xs font-medium text-[#F5F0E6]/85 hover:border-[#F5F0E6]/32 hover:text-[#F5F0E6] transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Quay lại Ngã Rẽ 3D</span>
+            </button>
+
+            <span className="text-xs tabular-nums text-[#F5F0E6]/55 inline-flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-[#F59E0B]" />
+              {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+            </span>
+          </div>
+
+          {/* 1. ONLY 4 Separate Game Rooms */}
+          <section aria-label="4 Phòng chơi Khu Vui Chơi" className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+            {GAME_ROOMS.map((room) => {
+              const isActive = room.status === 'active';
+              return (
+                <div
+                  key={room.id}
+                  className={`relative flex flex-col justify-between rounded-2xl border p-5 sm:p-6 transition-all ${
+                    isActive
+                      ? 'border-[#10B981]/50 bg-[radial-gradient(ellipse_at_top_right,_rgba(16,185,129,0.16),_rgba(15,28,22,0.96)_65%)] shadow-xl shadow-black/40'
+                      : 'border-[#F5F0E6]/10 bg-[#14100E]/90 opacity-80'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <span
+                        className={`font-semibold tracking-wide uppercase ${
+                          isActive ? 'text-[#34D399]' : 'text-[#94A3B8]'
+                        }`}
+                      >
+                        {room.roomNumber} · {isActive ? 'Đang mở cửa' : 'Pending'}
+                      </span>
+                      <span
+                        className={
+                          isActive ? 'text-[#FDE68A] font-medium' : 'text-[#94A3B8]/80'
+                        }
+                      >
+                        {room.playersLabel}
+                      </span>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 border ${
+                          isActive
+                            ? 'border-[#10B981]/50 bg-[#0D4A35] text-[#FDE68A]'
+                            : 'border-[#F5F0E6]/10 bg-[#1B1715] text-[#94A3B8]'
+                        }`}
+                      >
+                        {isActive ? (
+                          <Spade className="h-5 w-5" />
+                        ) : (
+                          <Lock className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="font-serif text-xl sm:text-2xl text-[#F5F0E6] leading-snug">
+                          {room.titleVi}
+                        </h2>
+                        <p className="text-xs text-[#CBD5E1]/60">{room.subtitleEn}</p>
+                      </div>
+                    </div>
+
+                    <p className="text-xs sm:text-sm text-[#F5F0E6]/72 leading-relaxed">
+                      {room.descriptionVi}
+                    </p>
+                  </div>
+
+                  <div className="mt-5 pt-4 border-t border-[#F5F0E6]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="text-[11px] text-[#CBD5E1]/68">{room.detailsLine}</span>
+
+                    {isActive ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveRoom('poker')}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#041B12] hover:bg-[#34D399] transition-colors cursor-pointer whitespace-nowrap shadow-md"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        <span>Vào Bàn Poker</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.03] px-4 py-2 text-xs font-medium text-[#94A3B8] cursor-not-allowed whitespace-nowrap"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        <span>Pending · Phát triển sau</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
+          {/* 2. ONLY Upcoming Prayer Schedule Card(s) with Clear Date/Time & Disabled Join Before Time */}
+          <section aria-label="Khung giờ cầu nguyện sắp tới" className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#F59E0B]">
+              <CalendarClock className="h-4 w-4" />
+              <span>Khung Giờ Cầu Nguyện Sắp Tới</span>
+            </div>
+
+            {!primarySchedule ? (
+              <div className="rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E] p-6 text-sm text-[#F5F0E6]/60">
+                Hiện chưa có khung giờ cầu nguyện nào được đặt lịch.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                {(upcomingSchedules.length > 0 ? upcomingSchedules : [primarySchedule]).map(
+                  (sched) => {
+                    const availability = getScheduleAvailability(sched, now);
+                    const targetSanctuary =
+                      resolvedSanctuaries.find((s) => s.id === sched.sanctuaryId) ??
+                      SANCTUARIES[0];
+                    const centerpieceId =
+                      sanctuaryCenterpieces[targetSanctuary.id] ??
+                      targetSanctuary.defaultCenterpieceId;
+                    const artwork =
+                      SACRED_CENTERPIECES.find((c) => c.id === centerpieceId) ??
+                      SACRED_CENTERPIECES[0];
+
+                    return (
+                      <div
+                        key={sched.id}
+                        className="rounded-2xl border border-[#F5F0E6]/12 bg-[#14100E] overflow-hidden flex flex-col sm:flex-row items-stretch"
+                      >
+                        <div className="sm:w-44 relative min-h-[140px] bg-[#0B0908] shrink-0 overflow-hidden">
+                          <img
+                            src={artwork.imageUrl}
+                            alt={artwork.nameVi}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover object-top"
+                          />
+                        </div>
+
+                        <div className="flex-1 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span
+                                className={
+                                  availability.state === 'open'
+                                    ? 'font-semibold text-emerald-400'
+                                    : availability.state === 'upcoming'
+                                      ? 'font-semibold text-[#F59E0B]'
+                                      : 'text-[#94A3B8]'
+                                }
+                              >
+                                {availability.statusLabel}
+                              </span>
+                              {availability.countdownLabel && (
+                                <>
+                                  <span aria-hidden="true" className="text-[#F5F0E6]/25">
+                                    ·
+                                  </span>
+                                  <span className="text-[#FDE68A] tabular-nums">
+                                    {availability.countdownLabel}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            <h3 className="font-serif text-xl sm:text-2xl text-[#F5F0E6] leading-snug">
+                              {sched.title}
+                            </h3>
+
+                            <p className="text-xs sm:text-sm font-medium tabular-nums text-[#F5F0E6]/88">
+                              {availability.dateTimeLabel}
+                            </p>
+
+                            <p className="text-xs text-[#CBD5E1]/68">
+                              {targetSanctuary.name} · {artwork.nameVi}
+                            </p>
+
+                            {sched.hostNote && (
+                              <p className="text-xs text-[#F5F0E6]/55 leading-relaxed pt-0.5">
+                                {sched.hostNote}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="shrink-0">
+                            <button
+                              type="button"
+                              disabled={!availability.canJoin}
+                              onClick={() => onEnterCommunityPrayer(sched)}
+                              className={`min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                                availability.canJoin
+                                  ? 'border-[#F59E0B]/60 bg-[#F59E0B]/22 text-[#F5F0E6] hover:bg-[#F59E0B]/32 cursor-pointer'
+                                  : 'border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.04] text-[#94A3B8] cursor-not-allowed opacity-65'
+                              }`}
+                            >
+                              {availability.canJoin ? (
+                                <>
+                                  <span>Tham dự ngay</span>
+                                  <ArrowRight className="h-4 w-4" />
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="h-3.5 w-3.5" />
+                                  <span>
+                                    {availability.state === 'upcoming'
+                                      ? 'Chưa tới giờ tham dự'
+                                      : 'Đã kết thúc'}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </motion.main>
+
+      {/* Active Full-Screen Poker Room Overlay */}
+      <AnimatePresence>
+        {activeRoom === 'poker' && (
+          <PokerRoom
+            currentUserUid={currentUserUid}
+            heroName={userCharacter?.characterName || 'Người chơi'}
+            onOpenAuth={onOpenAuth}
+            onExitRoom={() => setActiveRoom('lobby')}
+          />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
