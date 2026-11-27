@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -159,6 +158,11 @@ async function startServer(): Promise<void> {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16kb' }));
 
+  // Render health check endpoint
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.status(200).json({ ok: true, service: 'lua-mach-land' });
+  });
+
   // =========================================================================
   // SERVER-VERIFIED ADMIN SITE PASSCODE GATE API
   // =========================================================================
@@ -260,6 +264,7 @@ async function startServer(): Promise<void> {
   // VITE DEV MIDDLEWARE OR PRODUCTION STATIC ASSETS
   // =========================================================================
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

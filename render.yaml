@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: lua-mach-land
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: ADMIN_SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_SITE_PASSCODE
+        sync: false
