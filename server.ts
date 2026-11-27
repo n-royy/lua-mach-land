@@ -198,8 +198,9 @@ async function startServer(): Promise<void> {
 
     claimedPasscodeRecord = hashPasscodeScrypt(password);
     const token = signAdminGateToken();
+    const source: GateSource = 'claimed';
     res.status(201).json({
-      source: 'claimed' satisfies GateSource,
+      source,
       unlocked: true,
       token,
     });
