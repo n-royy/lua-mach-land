@@ -4,9 +4,14 @@ export interface ProceduralTexturePack {
   stoneAlbedo: THREE.CanvasTexture;
   stoneBump: THREE.CanvasTexture;
   marbleAlbedo: THREE.CanvasTexture;
+  marbleRoughness: THREE.CanvasTexture;
   woodAlbedo: THREE.CanvasTexture;
+  woodBump: THREE.CanvasTexture;
   meadowAlbedo: THREE.CanvasTexture;
+  meadowBump: THREE.CanvasTexture;
   cobbleAlbedo: THREE.CanvasTexture;
+  cobbleBump: THREE.CanvasTexture;
+  cobbleRoughness: THREE.CanvasTexture;
   roseWindowAlbedo: THREE.CanvasTexture;
   glowSprite: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
@@ -36,20 +41,23 @@ function createStoneTextures(maxAniso: number): {
     for (let c = -1; c <= cols; c++) {
       const x = c * colW + offset;
       const y = r * rowH;
-      const shade = 68 + ((r * 23 + c * 37) % 18) - 9;
-      ctx.fillStyle = `rgb(${shade + 10}, ${shade + 5}, ${shade - 2})`;
+      const shade = 72 + ((r * 23 + c * 37) % 20) - 10;
+      ctx.fillStyle = `rgb(${shade + 11}, ${shade + 6}, ${shade - 1})`;
       ctx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
 
-      ctx.fillStyle = 'rgba(255, 248, 236, 0.06)';
-      ctx.fillRect(x + 3, y + 3, colW - 6, 4);
+      // Sunlit top bevel + subtle bottom occlusion edge
+      ctx.fillStyle = 'rgba(255, 248, 236, 0.09)';
+      ctx.fillRect(x + 3, y + 3, colW - 6, 5);
+      ctx.fillStyle = 'rgba(18, 14, 10, 0.14)';
+      ctx.fillRect(x + 3, y + rowH - 7, colW - 6, 4);
     }
   }
 
-  for (let i = 0; i < 9500; i++) {
+  for (let i = 0; i < 11000; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const rad = Math.random() * 2.4 + 0.5;
-    const alpha = Math.random() * 0.085;
+    const alpha = Math.random() * 0.09;
     ctx.fillStyle =
       Math.random() > 0.5 ? `rgba(250, 242, 230, ${alpha})` : `rgba(18, 14, 11, ${alpha * 1.4})`;
     ctx.beginPath();
@@ -61,11 +69,11 @@ function createStoneTextures(maxAniso: number): {
   bumpCanvas.width = size;
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d')!;
-  bCtx.fillStyle = '#8a8a8a';
+  bCtx.fillStyle = '#929292';
   bCtx.fillRect(0, 0, size, size);
 
-  bCtx.strokeStyle = '#2d2d2d';
-  bCtx.lineWidth = 5;
+  bCtx.strokeStyle = '#242424';
+  bCtx.lineWidth = 6;
   for (let r = 0; r < rows; r++) {
     const y = r * rowH;
     bCtx.beginPath();
@@ -82,11 +90,11 @@ function createStoneTextures(maxAniso: number): {
     }
   }
 
-  for (let i = 0; i < 7200; i++) {
+  for (let i = 0; i < 8200; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const g = Math.floor(105 + Math.random() * 60);
-    bCtx.fillStyle = `rgba(${g}, ${g}, ${g}, 0.25)`;
+    const g = Math.floor(105 + Math.random() * 68);
+    bCtx.fillStyle = `rgba(${g}, ${g}, ${g}, 0.28)`;
     bCtx.fillRect(x, y, 2, 2);
   }
 
@@ -106,26 +114,42 @@ function createStoneTextures(maxAniso: number): {
   return { albedo, bump };
 }
 
-function createMarbleFloorTexture(maxAniso: number): THREE.CanvasTexture {
+function createMarbleFloorTextures(maxAniso: number): {
+  albedo: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+} {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
   ctx.fillStyle = '#1b1a1e';
   ctx.fillRect(0, 0, size, size);
+
+  // Grout lines are rough (bright), marble tiles are mirror-smooth (dark)
+  rCtx.fillStyle = '#d8d8d8';
+  rCtx.fillRect(0, 0, size, size);
 
   const tiles = 8;
   const step = size / tiles;
   for (let r = 0; r < tiles; r++) {
     for (let c = 0; c < tiles; c++) {
       const isLight = (r + c) % 2 === 0;
-      ctx.fillStyle = isLight ? '#2c2930' : '#1a1820';
+      ctx.fillStyle = isLight ? '#2e2b33' : '#1b1922';
       ctx.fillRect(c * step + 2, r * step + 2, step - 4, step - 4);
 
-      ctx.strokeStyle = isLight ? 'rgba(240, 232, 222, 0.1)' : 'rgba(190, 185, 215, 0.06)';
-      ctx.lineWidth = 1.5;
+      const roughTone = isLight ? 42 : 52;
+      rCtx.fillStyle = `rgb(${roughTone}, ${roughTone}, ${roughTone})`;
+      rCtx.fillRect(c * step + 3, r * step + 3, step - 6, step - 6);
+
+      ctx.strokeStyle = isLight ? 'rgba(245, 236, 224, 0.14)' : 'rgba(198, 192, 224, 0.08)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(c * step + 8, r * step + 18);
       ctx.bezierCurveTo(
@@ -137,105 +161,192 @@ function createMarbleFloorTexture(maxAniso: number): THREE.CanvasTexture {
         r * step + step - 16
       );
       ctx.stroke();
+
+      // Subtle mineral vein roughness shimmer
+      rCtx.strokeStyle = 'rgba(120, 120, 120, 0.35)';
+      rCtx.lineWidth = 2;
+      rCtx.beginPath();
+      rCtx.moveTo(c * step + 8, r * step + 18);
+      rCtx.bezierCurveTo(
+        c * step + step * 0.4,
+        r * step + step * 0.35,
+        c * step + step * 0.65,
+        r * step + step * 0.72,
+        c * step + step - 10,
+        r * step + step - 16
+      );
+      rCtx.stroke();
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(7, 7);
-  tex.anisotropy = maxAniso;
-  return tex;
+  const albedo = new THREE.CanvasTexture(canvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.repeat.set(7, 7);
+  albedo.anisotropy = maxAniso;
+
+  const roughness = new THREE.CanvasTexture(rCanvas);
+  roughness.wrapS = THREE.RepeatWrapping;
+  roughness.wrapT = THREE.RepeatWrapping;
+  roughness.repeat.set(7, 7);
+  roughness.anisotropy = maxAniso;
+
+  return { albedo, roughness };
 }
 
-function createWoodTexture(maxAniso: number): THREE.CanvasTexture {
+function createWoodTextures(maxAniso: number): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#472c1a';
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext('2d')!;
+
+  ctx.fillStyle = '#4c2f1c';
   ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
 
   for (let y = 0; y < size; y += 2) {
     const wave = Math.sin(y * 0.03) * 16 + Math.cos(y * 0.085) * 7;
-    const lum = 54 + Math.floor(Math.sin(y * 0.07) * 12 + Math.random() * 10);
-    ctx.strokeStyle = `rgba(${lum + 28}, ${lum + 6}, ${Math.max(14, lum - 14)}, 0.54)`;
-    ctx.lineWidth = 1.6;
+    const grain = Math.sin(y * 0.07) * 14 + Math.random() * 10;
+    const lum = 56 + Math.floor(grain);
+    ctx.strokeStyle = `rgba(${lum + 30}, ${lum + 8}, ${Math.max(14, lum - 12)}, 0.56)`;
+    ctx.lineWidth = 1.7;
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.bezierCurveTo(size * 0.33, y + wave * 0.4, size * 0.66, y - wave * 0.4, size, y);
     ctx.stroke();
+
+    const bg = Math.max(40, Math.min(220, Math.floor(128 + grain * 2.2)));
+    bCtx.strokeStyle = `rgba(${bg}, ${bg}, ${bg}, 0.55)`;
+    bCtx.lineWidth = 1.6;
+    bCtx.beginPath();
+    bCtx.moveTo(0, y);
+    bCtx.bezierCurveTo(size * 0.33, y + wave * 0.4, size * 0.66, y - wave * 0.4, size, y);
+    bCtx.stroke();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = maxAniso;
-  return tex;
+  const albedo = new THREE.CanvasTexture(canvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.anisotropy = maxAniso;
+
+  const bump = new THREE.CanvasTexture(bCanvas);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.anisotropy = maxAniso;
+
+  return { albedo, bump };
 }
 
 /**
- * Lush twilight woodland meadow & moss texture for outdoor Hub & forest floors
+ * Lush sunlit & twilight woodland meadow & moss texture with micro-relief bump map
  */
-function createMeadowTexture(maxAniso: number): THREE.CanvasTexture {
+function createMeadowTextures(maxAniso: number): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#1b2b22';
-  ctx.fillRect(0, 0, size, size);
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext('2d')!;
 
-  // Soft mossy organic patches
-  for (let i = 0; i < 420; i++) {
+  ctx.fillStyle = '#203828';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#787878';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Soft mossy organic patches with richer emerald & sunlit olive variation
+  for (let i = 0; i < 460; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const r = 18 + Math.random() * 54;
+    const r = 18 + Math.random() * 58;
     const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
-    const warm = Math.random() > 0.6;
-    grad.addColorStop(0, warm ? 'rgba(46, 68, 46, 0.28)' : 'rgba(22, 46, 38, 0.32)');
-    grad.addColorStop(1, 'rgba(20, 34, 28, 0)');
+    const warm = Math.random() > 0.52;
+    grad.addColorStop(0, warm ? 'rgba(64, 98, 56, 0.32)' : 'rgba(24, 58, 44, 0.34)');
+    grad.addColorStop(1, 'rgba(24, 44, 34, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Fine twilight grass blades & clover speckles
-  for (let i = 0; i < 11000; i++) {
+  // Fine grass blades, clover highlights & bump texture
+  for (let i = 0; i < 14000; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const g = 55 + Math.floor(Math.random() * 44);
-    ctx.fillStyle = `rgba(${g - 20}, ${g + 12}, ${g - 14}, ${0.14 + Math.random() * 0.16})`;
-    ctx.fillRect(x, y, 2, 5);
+    const g = 66 + Math.floor(Math.random() * 54);
+    ctx.fillStyle = `rgba(${g - 22}, ${g + 18}, ${g - 16}, ${0.18 + Math.random() * 0.2})`;
+    ctx.fillRect(x, y, 2, 6);
+
+    const bg = 95 + Math.floor(Math.random() * 90);
+    bCtx.fillStyle = `rgba(${bg}, ${bg}, ${bg}, 0.28)`;
+    bCtx.fillRect(x, y, 2, 5);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(14, 14);
-  tex.anisotropy = maxAniso;
-  return tex;
+  const albedo = new THREE.CanvasTexture(canvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.repeat.set(14, 14);
+  albedo.anisotropy = maxAniso;
+
+  const bump = new THREE.CanvasTexture(bCanvas);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(14, 14);
+  bump.anisotropy = maxAniso;
+
+  return { albedo, bump };
 }
 
 /**
- * Warm flagstone & cobbled courtyard paving texture for pathways & plazas
+ * Warm flagstone & cobbled courtyard paving with crisp bump & roughness maps
  */
-function createCobbleTexture(maxAniso: number): THREE.CanvasTexture {
+function createCobbleTextures(maxAniso: number): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+} {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#25211d';
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  // Dark mossy mortar bed
+  ctx.fillStyle = '#23211c';
   ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#242424';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#ececec';
+  rCtx.fillRect(0, 0, size, size);
 
   const rows = 12;
   const cols = 8;
@@ -249,25 +360,62 @@ function createCobbleTexture(maxAniso: number): THREE.CanvasTexture {
       const y = r * rh + 4;
       const w = cw - 8;
       const h = rh - 8;
-      const tone = 82 + ((r * 31 + c * 19) % 24) - 12;
-      ctx.fillStyle = `rgb(${tone + 14}, ${tone + 7}, ${tone - 2})`;
+      const tone = 88 + ((r * 31 + c * 19) % 28) - 14;
+      ctx.fillStyle = `rgb(${tone + 16}, ${tone + 9}, ${tone - 1})`;
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, 10);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(255, 240, 210, 0.08)';
-      ctx.lineWidth = 2;
+      // Sunlit bevel highlight on top edge of each cobblestone
+      ctx.strokeStyle = 'rgba(255, 245, 224, 0.14)';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
+
+      // Raised stone height in bump map
+      const bh = 165 + ((r * 17 + c * 29) % 45);
+      bCtx.fillStyle = `rgb(${bh}, ${bh}, ${bh})`;
+      bCtx.beginPath();
+      bCtx.roundRect(x + 1, y + 1, w - 2, h - 2, 10);
+      bCtx.fill();
+
+      // Slightly worn smoother top face in roughness map (reflects lamps & sunset beautifully)
+      const rv = 115 + ((r * 13 + c * 23) % 45);
+      rCtx.fillStyle = `rgb(${rv}, ${rv}, ${rv})`;
+      rCtx.beginPath();
+      rCtx.roundRect(x + 2, y + 2, w - 4, h - 4, 9);
+      rCtx.fill();
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  tex.anisotropy = maxAniso;
-  return tex;
+  // Micro granite speckles across stones
+  for (let i = 0; i < 7500; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const alpha = Math.random() * 0.08;
+    ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,248,236,${alpha})` : `rgba(18,15,12,${alpha * 1.4})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const albedo = new THREE.CanvasTexture(canvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.repeat.set(3, 3);
+  albedo.anisotropy = maxAniso;
+
+  const bump = new THREE.CanvasTexture(bCanvas);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(3, 3);
+  bump.anisotropy = maxAniso;
+
+  const roughness = new THREE.CanvasTexture(rCanvas);
+  roughness.wrapS = THREE.RepeatWrapping;
+  roughness.wrapT = THREE.RepeatWrapping;
+  roughness.repeat.set(3, 3);
+  roughness.anisotropy = maxAniso;
+
+  return { albedo, bump, roughness };
 }
 
 /**
@@ -401,12 +549,12 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 }
 
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTexturePack {
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
   const stone = createStoneTextures(maxAniso);
-  const marbleAlbedo = createMarbleFloorTexture(maxAniso);
-  const woodAlbedo = createWoodTexture(maxAniso);
-  const meadowAlbedo = createMeadowTexture(maxAniso);
-  const cobbleAlbedo = createCobbleTexture(maxAniso);
+  const marble = createMarbleFloorTextures(maxAniso);
+  const wood = createWoodTextures(maxAniso);
+  const meadow = createMeadowTextures(maxAniso);
+  const cobble = createCobbleTextures(maxAniso);
   const roseWindowAlbedo = createRoseWindowTexture(maxAniso);
   const glowSprite = createRadialGlowTexture();
   const contactShadow = createContactShadowTexture();
@@ -414,20 +562,30 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   return {
     stoneAlbedo: stone.albedo,
     stoneBump: stone.bump,
-    marbleAlbedo,
-    woodAlbedo,
-    meadowAlbedo,
-    cobbleAlbedo,
+    marbleAlbedo: marble.albedo,
+    marbleRoughness: marble.roughness,
+    woodAlbedo: wood.albedo,
+    woodBump: wood.bump,
+    meadowAlbedo: meadow.albedo,
+    meadowBump: meadow.bump,
+    cobbleAlbedo: cobble.albedo,
+    cobbleBump: cobble.bump,
+    cobbleRoughness: cobble.roughness,
     roseWindowAlbedo,
     glowSprite,
     contactShadow,
     dispose: () => {
       stone.albedo.dispose();
       stone.bump.dispose();
-      marbleAlbedo.dispose();
-      woodAlbedo.dispose();
-      meadowAlbedo.dispose();
-      cobbleAlbedo.dispose();
+      marble.albedo.dispose();
+      marble.roughness.dispose();
+      wood.albedo.dispose();
+      wood.bump.dispose();
+      meadow.albedo.dispose();
+      meadow.bump.dispose();
+      cobble.albedo.dispose();
+      cobble.bump.dispose();
+      cobble.roughness.dispose();
       roseWindowAlbedo.dispose();
       glowSprite.dispose();
       contactShadow.dispose();

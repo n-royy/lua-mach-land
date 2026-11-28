@@ -76,19 +76,24 @@ service cloud.firestore {
           'isAttending', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'characterName', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
+          'uid', 'characterName', 'gender', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
           'skinTone', 'hairColor', 'hairStyle', 'posture', 'sanctuaryId',
           'activeScheduleId', 'isAttending', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
-        && data.robeColor is string && data.robeColor in ['ivory', 'indigo', 'amber', 'forest', 'burgundy', 'slate']
-        && (!('outfitStyle' in data) || (data.outfitStyle is string && data.outfitStyle in ['robe', 'casual', 'coat', 'aodai']))
+        && (!('gender' in data) || (data.gender is string && data.gender in ['male', 'female']))
+        && data.robeColor is string && data.robeColor in ['ivory', 'obsidian', 'indigo', 'rose', 'amber', 'forest', 'burgundy', 'slate']
+        && (!('outfitStyle' in data) || (data.outfitStyle is string && data.outfitStyle in [
+          'robe', 'casual', 'coat', 'aodai',
+          'm_suit', 'm_shirt', 'm_street_hoodie', 'm_bomber', 'm_aodai', 'm_robe', 'm_trench', 'm_sweater',
+          'f_dress', 'f_blazer', 'f_street_crop', 'f_street_hoodie', 'f_aodai', 'f_robe', 'f_coat_dress', 'f_cardigan'
+        ]))
         && (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['gold', 'ivory', 'crimson', 'sky', 'forest', 'rose']))
         && (!('bodyScale' in data) || (data.bodyScale is string && data.bodyScale in ['compact', 'standard', 'tall']))
         && data.skinTone is string && data.skinTone in ['fair', 'warm', 'olive', 'tan', 'deep']
         && data.hairColor is string && data.hairColor in ['obsidian', 'chestnut', 'auburn', 'silver', 'golden']
-        && data.hairStyle is string && data.hairStyle in ['short', 'long', 'bun', 'parted', 'hooded']
+        && data.hairStyle is string && data.hairStyle in ['short', 'long', 'bun', 'parted', 'hooded', 'undercut', 'wavy', 'ponytail', 'bob']
         && data.posture is string && data.posture in ['seated', 'kneeling', 'standing', 'candle']
         && isValidSanctuary(data.sanctuaryId)
         && data.activeScheduleId is string && data.activeScheduleId.size() <= 128
@@ -285,12 +290,12 @@ service cloud.firestore {
         && (incoming().activeScheduleId == '' || exists(/databases/$(database)/documents/schedules/$(incoming().activeScheduleId)))
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'characterName', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
+            'characterName', 'gender', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
             'skinTone', 'hairColor', 'hairStyle', 'posture', 'sanctuaryId',
             'activeScheduleId', 'isAttending', 'updatedAt'
           ])) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'characterName', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
+            'characterName', 'gender', 'robeColor', 'outfitStyle', 'accentColor', 'bodyScale',
             'skinTone', 'hairColor', 'hairStyle', 'posture', 'sanctuaryId',
             'activeScheduleId', 'isAttending', 'updatedAt'
           ]))
@@ -408,7 +413,7 @@ service cloud.firestore {
     // /poker_tables/{roomId} — Shared 10-Seat Real-Player Poker Table
     // =========================================================================
     match /poker_tables/{roomId} {
-      allow get: if isSignedIn() && isValidId(roomId) && existing().visibility == 'public';
+      allow get: if isSignedIn() && isValidId(roomId) && (resource == null || existing().visibility == 'public');
       allow list: if false;
 
       allow create: if isVerifiedUser()

@@ -30,13 +30,51 @@ import {
   type PokerPlayer,
 } from '../game/pokerEngine';
 
-export type RobeColorId = 'ivory' | 'indigo' | 'amber' | 'forest' | 'burgundy' | 'slate';
-export type OutfitStyleId = 'robe' | 'casual' | 'coat' | 'aodai';
+export type CharacterGender = 'male' | 'female';
+export type RobeColorId =
+  | 'ivory'
+  | 'obsidian'
+  | 'indigo'
+  | 'rose'
+  | 'amber'
+  | 'forest'
+  | 'burgundy'
+  | 'slate';
+export type OutfitStyleId =
+  | 'robe'
+  | 'casual'
+  | 'coat'
+  | 'aodai'
+  | 'm_suit'
+  | 'm_shirt'
+  | 'm_street_hoodie'
+  | 'm_bomber'
+  | 'm_aodai'
+  | 'm_robe'
+  | 'm_trench'
+  | 'm_sweater'
+  | 'f_dress'
+  | 'f_blazer'
+  | 'f_street_crop'
+  | 'f_street_hoodie'
+  | 'f_aodai'
+  | 'f_robe'
+  | 'f_coat_dress'
+  | 'f_cardigan';
 export type AccentColorId = 'gold' | 'ivory' | 'crimson' | 'sky' | 'forest' | 'rose';
 export type BodyScaleId = 'compact' | 'standard' | 'tall';
 export type SkinToneId = 'fair' | 'warm' | 'olive' | 'tan' | 'deep';
 export type HairColorId = 'obsidian' | 'chestnut' | 'auburn' | 'silver' | 'golden';
-export type HairStyleId = 'short' | 'long' | 'bun' | 'parted' | 'hooded';
+export type HairStyleId =
+  | 'short'
+  | 'long'
+  | 'bun'
+  | 'parted'
+  | 'hooded'
+  | 'undercut'
+  | 'wavy'
+  | 'ponytail'
+  | 'bob';
 export type PrayerPostureId = 'seated' | 'kneeling' | 'standing' | 'candle';
 export type ScheduleStatus = 'scheduled' | 'live' | 'ended';
 
@@ -52,6 +90,7 @@ export interface UserProfileDoc {
 export interface CharacterDoc {
   uid: string;
   characterName: string;
+  gender?: CharacterGender;
   robeColor: RobeColorId;
   outfitStyle?: OutfitStyleId;
   accentColor?: AccentColorId;
@@ -173,8 +212,9 @@ export async function saveUserCharacter(
   const ref = doc(db, 'characters', uid);
   const sanitized = {
     characterName: clampString(input.characterName, 40) || 'Người hành hương',
+    gender: input.gender ?? 'male',
     robeColor: input.robeColor,
-    outfitStyle: input.outfitStyle ?? 'casual',
+    outfitStyle: input.outfitStyle ?? (input.gender === 'female' ? 'f_dress' : 'm_suit'),
     accentColor: input.accentColor ?? 'gold',
     bodyScale: input.bodyScale ?? 'standard',
     skinTone: input.skinTone,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CalendarClock, Compass, Lock, MapPin, Users, X } from 'lucide-react';
+import { CalendarClock, Clock, Compass, Lock, MapPin, Music, Users, X } from 'lucide-react';
 import {
   SAMPLE_SCHEDULES,
   SANCTUARIES,
@@ -8,7 +8,11 @@ import {
   type SanctuaryConfig,
 } from '../data/prayers';
 import type { CharacterDoc, PrayerScheduleDoc } from '../firebase/firestoreService';
-import { getScheduleAvailability, toLocalDateInputValue } from '../utils/scheduleTime';
+import {
+  getScheduleAvailability,
+  sortSchedulesByDateTime,
+  toLocalDateInputValue,
+} from '../utils/scheduleTime';
 
 interface ScheduleModalProps {
   open: boolean;
@@ -17,6 +21,7 @@ interface ScheduleModalProps {
   resolvedSanctuaries?: SanctuaryConfig[];
   activeScheduleId: string;
   attendees: CharacterDoc[];
+  showFreePrayerOption?: boolean;
   onClose: () => void;
   onJoinSchedule: (schedule: PrayerScheduleDoc, isRealFirestoreDoc: boolean) => void;
   onSwitchFreePrayer: () => void;
@@ -29,6 +34,7 @@ export function ScheduleModal({
   resolvedSanctuaries,
   activeScheduleId,
   attendees,
+  showFreePrayerOption = true,
   onClose,
   onJoinSchedule,
   onSwitchFreePrayer,
@@ -45,17 +51,18 @@ export function ScheduleModal({
   const sanctuaryList = resolvedSanctuaries ?? SANCTUARIES;
   const hasFirestoreSchedules = schedules.length > 0;
   const todayStr = toLocalDateInputValue(now);
+
   const displaySchedules: { doc: PrayerScheduleDoc; isReal: boolean }[] = hasFirestoreSchedules
-    ? schedules.map((s) => ({ doc: s, isReal: true }))
-    : SAMPLE_SCHEDULES.map((s, idx) => ({
-        doc: {
+    ? sortSchedulesByDateTime(schedules, now).map((s) => ({ doc: s, isReal: true }))
+    : sortSchedulesByDateTime(
+        SAMPLE_SCHEDULES.map((s, idx) => ({
           ...s,
           scheduledDate: todayStr,
           id: `sample-${idx}`,
           createdBy: 'system',
-        },
-        isReal: false,
-      }));
+        })),
+        now
+      ).map((s) => ({ doc: s, isReal: false }));
 
   return (
     <AnimatePresence>
@@ -66,71 +73,73 @@ export function ScheduleModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0D0B0A]/76 p-4 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0D0B0A]/78 p-3 sm:p-6 overflow-y-auto"
         >
           <motion.div
             key="schedule-card"
             initial={{ opacity: 0, y: 18, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
-            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-labelledby="schedule-modal-title"
-            className="relative w-full max-w-2xl rounded-2xl border border-[#F5F0E6]/14 bg-[#14100E]/96 p-6 sm:p-8 shadow-[0_28px_72px_rgba(0,0,0,0.8)] my-auto max-h-[88vh] flex flex-col"
+            className="relative w-full max-w-2xl rounded-2xl border border-[#F5F0E6]/14 bg-[#14100E]/96 p-5 sm:p-7 shadow-[0_28px_72px_rgba(0,0,0,0.82)] my-auto max-h-[88vh] flex flex-col"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng"
-              className="absolute top-5 right-5 flex h-9 w-9 items-center justify-center rounded-full text-[#F5F0E6]/55 transition-colors hover:bg-[#F5F0E6]/10 hover:text-[#F5F0E6] cursor-pointer"
+              className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center rounded-full text-[#F5F0E6]/65 transition-colors hover:bg-[#F5F0E6]/10 hover:text-[#F5F0E6] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
 
             {/* Header */}
-            <div className="pr-10 pb-4 border-b border-[#F5F0E6]/10">
-              <div className="flex items-center gap-2 text-xs text-[#F59E0B]/85">
-                <CalendarClock className="h-4 w-4" />
-                <span>Lịch cầu nguyện · Prayer Schedule</span>
+            <div className="pr-12 pb-4 border-b border-[#F5F0E6]/10">
+              <div className="flex items-center gap-2 text-xs font-medium text-[#F59E0B]">
+                <CalendarClock className="h-4 w-4 shrink-0" />
+                <span>Lịch cầu nguyện cộng đoàn</span>
               </div>
               <h2
                 id="schedule-modal-title"
-                className="mt-1 font-serif text-2xl sm:text-3xl font-normal text-[#F5F0E6]"
+                className="mt-1 font-serif text-xl sm:text-3xl font-normal text-[#F5F0E6]"
               >
-                Tham dự theo khung giờ hoặc cầu nguyện tự do
+                Chi tiết các giờ cầu nguyện sắp tới
               </h2>
             </div>
 
             {/* Body */}
-            <div className="mt-5 overflow-y-auto pr-1 space-y-4 flex-1">
-              {/* Free Prayer Banner Option */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F5F0E6]/10 bg-[#0D0B0A]/65 px-4 py-3.5">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-[#F5F0E6]">
-                    Cầu nguyện tự do · Free Contemplation
-                  </p>
-                  <p className="text-xs text-[#F5F0E6]/55 mt-0.5">
-                    Tự chọn bất kỳ thánh địa 3D và thánh ca nào theo nhịp riêng của bạn.
-                  </p>
+            <div className="mt-4 overflow-y-auto pr-1 space-y-3.5 flex-1">
+              {/* Free Prayer Banner Option (shown when inside Community Prayer) */}
+              {showFreePrayerOption && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F5F0E6]/10 bg-[#0D0B0A]/65 px-4 py-3.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#F5F0E6]">
+                      Cầu nguyện tự do
+                    </p>
+                    <p className="text-xs text-[#F5F0E6]/58 mt-0.5">
+                      Tự chọn bất kỳ thánh địa 3D và thánh ca nào theo nhịp riêng của bạn.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSwitchFreePrayer();
+                      onClose();
+                    }}
+                    className={`inline-flex items-center gap-1.5 min-h-[42px] rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeScheduleId === ''
+                        ? 'border-[#F59E0B]/55 bg-[#F59E0B]/18 text-[#FDE68A]'
+                        : 'border-[#F5F0E6]/14 bg-[#F5F0E6]/[0.04] text-[#F5F0E6]/80 hover:border-[#F5F0E6]/30'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>{activeScheduleId === '' ? 'Đang ở chế độ Tự do' : 'Chuyển sang Tự do'}</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSwitchFreePrayer();
-                    onClose();
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeScheduleId === ''
-                      ? 'border-[#F59E0B]/55 bg-[#F59E0B]/18 text-[#FDE68A]'
-                      : 'border-[#F5F0E6]/14 bg-[#F5F0E6]/[0.04] text-[#F5F0E6]/80 hover:border-[#F5F0E6]/30'
-                  }`}
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  <span>{activeScheduleId === '' ? 'Đang ở chế độ Tự do' : 'Chuyển sang Tự do'}</span>
-                </button>
-              </div>
+              )}
 
               {/* Schedule Cards */}
               <div className="space-y-3">
@@ -155,13 +164,15 @@ export function ScheduleModal({
                       className={`rounded-xl border p-4 transition-colors ${
                         isJoined
                           ? 'border-[#F59E0B]/55 bg-[#F59E0B]/[0.08]'
-                          : 'border-[#F5F0E6]/10 bg-[#0D0B0A]/60 hover:border-[#F5F0E6]/22'
+                          : av.state === 'open'
+                            ? 'border-emerald-400/35 bg-emerald-500/[0.05]'
+                            : 'border-[#F5F0E6]/10 bg-[#0D0B0A]/65 hover:border-[#F5F0E6]/22'
                       }`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#F5F0E6]/60">
-                            <span className="font-medium tabular-nums text-[#F59E0B]">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#F5F0E6]/65">
+                            <span className="font-semibold tabular-nums text-[#F59E0B]">
                               {av.dateTimeLabel}
                             </span>
                             <span aria-hidden="true">·</span>
@@ -170,7 +181,7 @@ export function ScheduleModal({
                                 av.state === 'open'
                                   ? 'text-emerald-300 font-medium'
                                   : av.state === 'ended'
-                                    ? 'text-[#F5F0E6]/40'
+                                    ? 'text-[#F5F0E6]/45'
                                     : 'text-[#FDE68A]'
                               }
                             >
@@ -180,33 +191,41 @@ export function ScheduleModal({
                             </span>
                           </div>
 
-                          <h3 className="font-serif text-xl text-[#F5F0E6] leading-snug">
+                          <h3 className="font-serif text-lg sm:text-xl text-[#F5F0E6] leading-snug">
                             {sched.title}
                           </h3>
-                          <p className="text-xs text-[#CBD5E1]/70">{sched.titleEn}</p>
 
-                          <div className="pt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#F5F0E6]/62">
+                          <div className="pt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#F5F0E6]/68">
                             <span className="inline-flex items-center gap-1">
-                              <MapPin className="h-3.5 w-3.5 text-[#F59E0B]/80" />
+                              <MapPin className="h-3.5 w-3.5 text-[#F59E0B]/85 shrink-0" />
                               {landmark.name}
                             </span>
-                            <span aria-hidden="true">·</span>
-                            <span>Thánh ca: {chant.titleVi}</span>
-                            <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1 tabular-nums">
-                              <Users className="h-3.5 w-3.5 text-[#F5F0E6]/50" />
+                              <Clock className="h-3.5 w-3.5 text-[#F5F0E6]/50 shrink-0" />
+                              {Math.max(
+                                1,
+                                Math.round((av.endDate.getTime() - av.startDate.getTime()) / 60000)
+                              )}{' '}
+                              phút
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Music className="h-3.5 w-3.5 text-[#F5F0E6]/50 shrink-0" />
+                              {chant.titleVi}
+                            </span>
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Users className="h-3.5 w-3.5 text-[#F5F0E6]/50 shrink-0" />
                               {attendeeCount} đang tham dự
                             </span>
                           </div>
 
                           {sched.hostNote && (
-                            <p className="pt-1 text-xs font-light italic text-[#F5F0E6]/55">
+                            <p className="pt-1 text-xs font-light italic text-[#F5F0E6]/60">
                               “{sched.hostNote}”
                             </p>
                           )}
                         </div>
 
-                        <div className="flex flex-col items-end gap-2 shrink-0">
+                        <div className="flex sm:flex-col items-stretch sm:items-end justify-end gap-2 shrink-0">
                           <button
                             type="button"
                             disabled={!av.canJoin}
@@ -214,11 +233,11 @@ export function ScheduleModal({
                               onJoinSchedule(sched, isReal);
                               onClose();
                             }}
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                            className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] rounded-xl border px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                               isJoined
                                 ? 'border-[#F59E0B]/60 bg-[#F59E0B]/24 text-[#FDE68A] cursor-pointer'
                                 : av.canJoin
-                                  ? 'border-[#F59E0B]/45 bg-[#F59E0B]/14 text-[#F5F0E6] hover:bg-[#F59E0B]/26 cursor-pointer'
+                                  ? 'border-[#F59E0B]/50 bg-[#F59E0B]/18 text-[#FDE68A] hover:bg-[#F59E0B]/30 active:scale-95 cursor-pointer'
                                   : 'border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.04] text-[#94A3B8]'
                             }`}
                           >
@@ -232,7 +251,7 @@ export function ScheduleModal({
                                     : 'Đã kết thúc'
                                   : isAuthenticated
                                     ? 'Tham dự cùng nhân vật'
-                                    : 'Vào khung giờ này'}
+                                    : 'Tham dự giờ này'}
                             </span>
                           </button>
                         </div>

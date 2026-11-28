@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import { TaizeAudioEngine, type VocalLanguageMode } from './audio/AudioEngine';
 import { AdminSite } from './components/AdminSite';
@@ -13,6 +20,7 @@ import type { JoystickVector } from './components/MobileJoystick';
 import { RecreationLounge } from './components/RecreationLounge';
 import {
   SceneCanvas,
+  type CameraPerspective,
   type HubPostureCommand,
   type SanctuaryVisualState,
   type WalkCommand,
@@ -70,6 +78,64 @@ import { getScheduleAvailability, toLocalDateInputValue } from './utils/schedule
 const BASE_SANCTUARY_CANDLES = 56;
 
 const GUEST_CHARACTER_KEY = 'taize_guest_character_v1';
+const PENDING_AUTH_SESSION_KEY = 'lua_mach_pending_auth_v1';
+
+function isInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isInAppWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /FBAN|FBAV|FB_IAB|Instagram|Zalo|Line\/|MicroMessenger|TikTok|BytedanceWebview|musical_ly|Snapchat|Twitter|KAKAOTALK|; wv\)/i.test(
+    ua
+  );
+}
+
+function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua);
+  const isIpadOs =
+    navigator.platform === 'MacIntel' && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+  return isMobileUa || isIpadOs;
+}
+
+function mapFirebaseAuthErrorVi(err: unknown): string | null {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+
+  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+    return null;
+  }
+  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+    return 'Tên miền hiện tại chưa được cấp phép đăng nhập Google trong cấu hình hệ thống. Bạn vẫn có thể chọn "Vào trải nghiệm ngay (Chế độ Khách)".';
+  }
+  if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/cancelled-popup-request' ||
+    msg.includes('popup-blocked')
+  ) {
+    return 'Trình duyệt trên máy đã chặn cửa sổ bật lên. Hãy nhấn nút "Đăng nhập trực tiếp (Chuyển trang)" ở bên dưới.';
+  }
+  if (
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported'
+  ) {
+    return 'Trình duyệt hiện tại đang chặn lưu trữ đăng nhập. Hãy mở bằng trình duyệt Safari hoặc Chrome (không dùng ẩn danh) để đăng nhập.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Kết nối mạng không ổn định khi xác thực Google. Vui lòng kiểm tra mạng và thử lại.';
+  }
+  return 'Đăng nhập không thành công. Bạn có thể thử nút "Đăng nhập trực tiếp" hoặc vào bằng Chế độ Khách.';
+}
 
 function readInitialSiteMode(): AppSiteMode {
   return window.location.hash.toLowerCase().startsWith('#/admin') ||
@@ -104,6 +170,8 @@ export default function App() {
   const [hubBenchZone, setHubBenchZone] = useState<'lavang' | 'garden' | null>(null);
   const [inLaVangZone, setInLaVangZone] = useState(false);
   const [hubPostureCommand, setHubPostureCommand] = useState<HubPostureCommand | null>(null);
+  const [cameraResetNonce, setCameraResetNonce] = useState(0);
+  const [cameraPerspective, setCameraPerspective] = useState<CameraPerspective>('tpp');
   const joystickVectorRef = useRef<JoystickVector>({ x: 0, y: 0 });
   const [isTouchViewport, setIsTouchViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -281,6 +349,18 @@ export default function App() {
     }, 4200);
   }, []);
 
+  const handleToggleCameraPerspective = useCallback(() => {
+    setCameraPerspective((prev) => {
+      const next: CameraPerspective = prev === 'tpp' ? 'fpp' : 'tpp';
+      showSubtleToast(
+        next === 'fpp'
+          ? 'Góc nhìn thứ 1 (FPP) · Kéo màn hình để xoay nhìn 360°'
+          : 'Góc nhìn thứ 3 (TPP) · Theo sát sau vai nhân vật'
+      );
+      return next;
+    });
+  }, [showSubtleToast]);
+
   // Initialize Web Audio Engine once
   useEffect(() => {
     const engine = new TaizeAudioEngine();
@@ -312,6 +392,66 @@ export default function App() {
     },
     [isInstrumentalOnlyZone, volume, vocalLang, activeChant.chordKey]
   );
+
+  // Complete Google Sign-In after mobile redirect (signInWithRedirect)
+  useEffect(() => {
+    let active = true;
+    let pendingAuth: { mode?: 'login' | 'register'; preferredName?: string; ts?: number } | null =
+      null;
+
+    try {
+      const raw = window.sessionStorage.getItem(PENDING_AUTH_SESSION_KEY);
+      if (raw) {
+        pendingAuth = JSON.parse(raw) as {
+          mode?: 'login' | 'register';
+          preferredName?: string;
+          ts?: number;
+        };
+        if (pendingAuth?.mode) pendingRegModeRef.current = pendingAuth.mode;
+        if (pendingAuth?.preferredName) pendingRegNameRef.current = pendingAuth.preferredName;
+        setAuthLoading(true);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+
+    getRedirectResult(auth)
+      .then((result) => {
+        if (!active) return;
+        if (result?.user) {
+          setAuthError(null);
+        } else if (
+          pendingAuth?.ts &&
+          Date.now() - pendingAuth.ts < 60000 &&
+          !auth.currentUser
+        ) {
+          // Some iOS Safari privacy settings drop cross-site redirect cookies; guide user cleanly
+          window.setTimeout(() => {
+            if (!active || auth.currentUser) return;
+            setAuthError(
+              'Trình duyệt điện thoại vừa chặn phiên chuyển hướng. Bạn có thể nhấn "Thử mở bằng cửa sổ bật lên" hoặc tắt chế độ chặn cookie bên thứ ba trên Safari/Chrome.'
+            );
+          }, 900);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const viMsg = mapFirebaseAuthErrorVi(err);
+        if (viMsg) setAuthError(viMsg);
+      })
+      .finally(() => {
+        try {
+          window.sessionStorage.removeItem(PENDING_AUTH_SESSION_KEY);
+        } catch {
+          // ignore
+        }
+        if (active) setAuthLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Firebase Auth listener
   useEffect(() => {
@@ -485,32 +625,127 @@ export default function App() {
           setZenMode((z) => !z);
           setActivePopover('none');
         }
+      } else if (e.key === 'v' || e.key === 'V') {
+        if (
+          entered &&
+          siteMode === 'user' &&
+          userZone !== 'recreation' &&
+          !charModalOpen &&
+          !candleModalOpen &&
+          !scriptureModalOpen &&
+          !scheduleModalOpen
+        ) {
+          handleToggleCameraPerspective();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [entered, zenMode, charModalOpen, siteMode, userZone]);
+  }, [
+    entered,
+    zenMode,
+    charModalOpen,
+    candleModalOpen,
+    scriptureModalOpen,
+    scheduleModalOpen,
+    siteMode,
+    userZone,
+    handleToggleCameraPerspective,
+  ]);
 
-  // Google Auth Handler (Login & Register)
+  const inAppWebView = useMemo(() => isInAppWebView(), []);
+  const mobileRedirectPreferred = useMemo(() => isMobileBrowser() && !isInIframe(), []);
+
+  // Google Auth Handler (Mobile Redirect + Desktop Popup + Automatic Fallback)
   const handleGoogleAuth = useCallback(
-    async (mode: 'login' | 'register', preferredName?: string) => {
-      setAuthLoading(true);
+    async (
+      mode: 'login' | 'register',
+      preferredName?: string,
+      method: 'auto' | 'redirect' | 'popup' = 'auto'
+    ) => {
       setAuthError(null);
       pendingRegModeRef.current = mode;
       pendingRegNameRef.current = preferredName?.trim() || '';
+
+      if (inAppWebView) {
+        setAuthError(
+          'Trình duyệt tích hợp bên trong ứng dụng (Zalo, Facebook, Messenger, TikTok...) không cho phép đăng nhập Google. Vui lòng sao chép liên kết và mở bằng trình duyệt Safari hoặc Chrome.'
+        );
+        return;
+      }
+
+      const inFrame = isInIframe();
+      const useRedirect =
+        method === 'redirect'
+          ? !inFrame
+          : method === 'popup'
+            ? false
+            : mobileRedirectPreferred;
+
+      setAuthLoading(true);
       try {
+        if (useRedirect) {
+          try {
+            window.sessionStorage.setItem(
+              PENDING_AUTH_SESSION_KEY,
+              JSON.stringify({
+                mode,
+                preferredName: preferredName?.trim() || '',
+                ts: Date.now(),
+              })
+            );
+          } catch {
+            // ignore storage errors
+          }
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        }
+
         await signInWithPopup(auth, googleProvider);
         unlockAndStartAudio();
+        setAuthLoading(false);
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : '';
-        if (!msg.includes('popup-closed-by-user')) {
-          setAuthError('Đăng nhập không thành công. Vui lòng cho phép cửa sổ bật lên và thử lại.');
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code ?? '')
+            : '';
+        const shouldAutoFallbackToRedirect =
+          !inFrame &&
+          method !== 'popup' &&
+          (code === 'auth/popup-blocked' ||
+            code === 'auth/cancelled-popup-request' ||
+            code === 'auth/operation-not-supported-in-this-environment');
+
+        if (shouldAutoFallbackToRedirect) {
+          try {
+            window.sessionStorage.setItem(
+              PENDING_AUTH_SESSION_KEY,
+              JSON.stringify({
+                mode,
+                preferredName: preferredName?.trim() || '',
+                ts: Date.now(),
+              })
+            );
+          } catch {
+            // ignore
+          }
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch (redirectErr: unknown) {
+            const viErr = mapFirebaseAuthErrorVi(redirectErr);
+            if (viErr) setAuthError(viErr);
+            setAuthLoading(false);
+            return;
+          }
         }
-      } finally {
+
+        const viMsg = mapFirebaseAuthErrorVi(err);
+        if (viMsg) setAuthError(viMsg);
         setAuthLoading(false);
       }
     },
-    [unlockAndStartAudio]
+    [inAppWebView, mobileRedirectPreferred, unlockAndStartAudio]
   );
 
   const handleGuestContinue = useCallback(() => {
@@ -982,7 +1217,11 @@ export default function App() {
           visible={forceAuthModal}
           loading={authLoading}
           error={authError}
-          onGoogleAuth={handleGoogleAuth}
+          isInAppWebView={inAppWebView}
+          isMobileRedirectMode={mobileRedirectPreferred}
+          onGoogleAuth={(mode, name) => handleGoogleAuth(mode, name, 'auto')}
+          onGoogleRedirectAuth={(mode, name) => handleGoogleAuth(mode, name, 'redirect')}
+          onGooglePopupAuth={(mode, name) => handleGoogleAuth(mode, name, 'popup')}
           onGuestContinue={() => {
             setForceAuthModal(false);
             navigateSite('user');
@@ -1017,7 +1256,7 @@ export default function App() {
   const isCommunityPrayer = userZone === 'community';
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0D0B0A] text-[#F5F0E6] select-none">
+    <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#0D0B0A] text-[#F5F0E6] select-none">
       {/* Full-Viewport 3D Renderer: Crossroads Hub | Dedicated 3D Church | Scheduled 3D Sanctuaries */}
       <SceneCanvas
         mode={isHub ? 'hub' : isSoloChurch ? 'solo_church' : 'sanctuary'}
@@ -1035,6 +1274,8 @@ export default function App() {
         churchPosture={churchPosture}
         hubGrottoPosture={hubGrottoPosture}
         hubPostureCommand={hubPostureCommand}
+        cameraResetNonce={cameraResetNonce}
+        cameraPerspective={cameraPerspective}
         joystickInputRef={joystickVectorRef}
         onNearbyPortalChange={setNearbyPortal}
         onInLaVangZoneChange={(inZone) => {
@@ -1060,10 +1301,6 @@ export default function App() {
             showSubtleToast('Đang quỳ cầu nguyện trước Linh Đài Đức Mẹ La Vang');
           }
         }}
-        onPetInteract={(res) => {
-          audioRef.current?.playPetSound(res.species);
-          showSubtleToast(res.reactionVi);
-        }}
       />
 
       {/* Cinematic Vignette */}
@@ -1083,7 +1320,11 @@ export default function App() {
         visible={showAuthScreen}
         loading={authLoading}
         error={authError}
-        onGoogleAuth={handleGoogleAuth}
+        isInAppWebView={inAppWebView}
+        isMobileRedirectMode={mobileRedirectPreferred}
+        onGoogleAuth={(mode, name) => handleGoogleAuth(mode, name, 'auto')}
+        onGoogleRedirectAuth={(mode, name) => handleGoogleAuth(mode, name, 'redirect')}
+        onGooglePopupAuth={(mode, name) => handleGoogleAuth(mode, name, 'popup')}
         onGuestContinue={handleGuestContinue}
       />
 
@@ -1094,7 +1335,6 @@ export default function App() {
           {isHub && (
             <UserHubOverlay
               schedules={schedules}
-              resolvedSanctuaries={resolvedSanctuaries}
               userProfile={userProfile}
               userCharacter={activeCharacter}
               nearbyPortal={nearbyPortal}
@@ -1103,7 +1343,9 @@ export default function App() {
               hubBenchZone={hubBenchZone}
               joystickVectorRef={joystickVectorRef}
               isTouchViewport={isTouchViewport}
-              onJoinSchedule={(sched) => handleJoinSchedule(sched, true)}
+              cameraPerspective={cameraPerspective}
+              onToggleCameraPerspective={handleToggleCameraPerspective}
+              onOpenScheduleModal={() => setScheduleModalOpen(true)}
               onWalkToDestination={handleWalkToDestination}
               onEnterPortalNow={handleEnterPortal}
               onChangeHubGrottoPosture={(p) => {
@@ -1112,6 +1354,7 @@ export default function App() {
                   nonce: (prev?.nonce ?? 0) + 1,
                 }));
               }}
+              onResetCamera={() => setCameraResetNonce((n) => n + 1)}
               onOpenScripture={() => setScriptureModalOpen(true)}
               onOpenCandleModal={() => setCandleModalOpen(true)}
               onOpenCharacter={() => setCharModalOpen(true)}
@@ -1124,7 +1367,12 @@ export default function App() {
           {isSoloChurch && (
             <SoloChurchBar
               posture={churchPosture}
+              isTouchViewport={isTouchViewport}
+              joystickVectorRef={joystickVectorRef}
+              cameraPerspective={cameraPerspective}
+              onToggleCameraPerspective={handleToggleCameraPerspective}
               onChangePosture={handleChangeChurchPosture}
+              onResetCamera={() => setCameraResetNonce((n) => n + 1)}
               onOpenTodayScripture={() => setScriptureModalOpen(true)}
               onOpenCharacter={() => setCharModalOpen(true)}
               onReturnHub={() => handleChangeUserZone('hub')}
@@ -1247,7 +1495,7 @@ export default function App() {
             </>
           )}
 
-          {/* Subtle Toast */}
+          {/* Subtle Toast (Safe-Area & Mobile Width Aware) */}
           <AnimatePresence>
             {toastMessage && (
               <motion.div
@@ -1256,7 +1504,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
                 transition={{ duration: 0.35 }}
-                className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-30 rounded-full border border-[#F59E0B]/35 bg-[#14100E]/92 px-5 py-2 text-xs text-[#F5F0E6] shadow-[0_10px_32px_rgba(0,0,0,0.58)] whitespace-nowrap"
+                className="pointer-events-none fixed top-[max(4.4rem,calc(env(safe-area-inset-top)+3.7rem))] sm:top-20 left-1/2 -translate-x-1/2 z-30 max-w-[92vw] rounded-2xl border border-[#F59E0B]/35 bg-[#14100E]/94 px-4 py-2 text-center text-xs text-[#F5F0E6] shadow-[0_10px_32px_rgba(0,0,0,0.58)] leading-snug"
               >
                 {toastMessage}
               </motion.div>
@@ -1287,6 +1535,7 @@ export default function App() {
             resolvedSanctuaries={resolvedSanctuaries}
             activeScheduleId={activeSampleSchedule?.id || activeScheduleId}
             attendees={visibleAttendees}
+            showFreePrayerOption={isCommunityPrayer}
             onClose={() => setScheduleModalOpen(false)}
             onJoinSchedule={handleJoinSchedule}
             onSwitchFreePrayer={handleSwitchFreePrayer}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SacredCenterpieceId } from '../data/prayers';
+import { getVietnamTimePhase } from './dayNightCycle';
 import type { ProceduralTexturePack } from './proceduralTextures';
 import { buildSacredStatue } from './statueBuilder';
 
@@ -21,6 +22,7 @@ export interface SoloChurchInstance {
   fog: THREE.FogExp2;
   backgroundColor: THREE.Color;
   exposure: number;
+  environmentIntensity: number;
   cameraFov: number;
   seats: PewSeatSlot[];
   defaultSeatIndex: number;
@@ -95,6 +97,195 @@ function createFlameShaderMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+  });
+}
+
+function createGodRayShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0xffe7a8) },
+      uAccentColor: { value: new THREE.Color(0xffb85c) },
+      // x: intensity, y: dustScatter, z: foliageDapple (strongest in morning), w: coreBoost
+      uParams: { value: new THREE.Vector4(0.32, 0.85, 0.9, 0.35) },
+    },
+    vertexShader: `
+      attribute float aPhase;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying float vPhase;
+
+      void main() {
+        vUv = uv;
+        vPhase = aPhase;
+        #ifdef USE_INSTANCING
+          mat4 instModelView = modelViewMatrix * instanceMatrix;
+          vec4 mvPosition = instModelView * vec4(position, 1.0);
+          vNormalView = normalize(mat3(instModelView) * normal);
+        #else
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+        #endif
+        vViewDir = normalize(-mvPosition.xyz);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uAccentColor;
+      uniform vec4 uParams;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying float vPhase;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      void main() {
+        float NdotV = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        // Smooth volumetric Fresnel edge dissolution so shafts look 3D from every camera angle
+        float edgeSoft = pow(clamp(NdotV, 0.0, 1.0), 1.85);
+
+        // Longitudinal shaft attenuation: luminous window entrance -> soft dispersion near marble floor
+        float topFade = smoothstep(1.0, 0.86, vUv.y);
+        float bottomFade = pow(smoothstep(0.0, 0.72, vUv.y), 1.25);
+        float axial = topFade * bottomFade;
+
+        // Crepuscular sub-rays split by Gothic window mullions (seamless 2*PI wrap)
+        float angle = vUv.x * 6.2831853;
+        float mullionRays = 0.60
+          + 0.25 * sin(angle * 3.0 + vPhase * 4.2)
+          + 0.15 * cos(angle * 6.0 - vPhase * 2.7);
+
+        // Gently swaying tree-canopy dapple outside morning windows
+        vec2 canopyUv = vec2(
+          sin(angle) * 2.1 + uTime * 0.14 + vPhase * 6.7,
+          vUv.y * 2.5 + cos(uTime * 0.21 + vPhase * 3.1) * 0.22
+        );
+        float canopyShadow = smoothstep(0.22, 0.78, vNoise(canopyUv));
+        float dapple = mix(1.0, 0.56 + 0.58 * canopyShadow, uParams.z);
+
+        // Two-octave drifting cathedral incense & sunlit dust density
+        float dust1 = vNoise(vec2(vUv.x * 8.0 + vPhase * 5.0, vUv.y * 5.2 - uTime * 0.08));
+        float dust2 = vNoise(vec2(vUv.x * 13.0 - uTime * 0.035, vUv.y * 8.5 + uTime * 0.045));
+        float mist = mix(1.0, 0.70 + 0.46 * (dust1 * 0.65 + dust2 * 0.35), uParams.y);
+
+        // Warm golden window core blending smoothly into amber atmospheric scatter
+        vec3 col = mix(uAccentColor, uColor, smoothstep(0.06, 0.80, vUv.y));
+        col += uColor * (uParams.w * pow(NdotV, 3.0) * smoothstep(0.32, 0.94, vUv.y));
+
+        float alpha = edgeSoft * axial * mullionRays * dapple * mist * uParams.x;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.62));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+function createGloryConeShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0xfff0be) },
+      uIntensity: { value: 0.26 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalDir;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vNormalDir = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPosition.xyz);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      varying vec2 vUv;
+      varying vec3 vNormalDir;
+      varying vec3 vViewDir;
+      void main() {
+        float vertical = smoothstep(0.0, 0.52, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
+        float NdotV = abs(dot(normalize(vNormalDir), normalize(vViewDir)));
+        float fresnel = pow(NdotV, 1.55);
+        // Radial Rose-Window crepuscular streaks shimmering softly downward
+        float angle = vUv.x * 6.2831853;
+        float rays = 0.66
+          + 0.22 * sin(angle * 8.0 + uTime * 0.28)
+          + 0.12 * cos(angle * 16.0 - uTime * 0.22 + vUv.y * 3.0);
+        float alpha = vertical * fresnel * rays * uIntensity;
+        gl_FragColor = vec4(uColor * (1.0 + 0.22 * pow(NdotV, 2.5)), clamp(alpha, 0.0, 0.58));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+function createFloorSunPatchMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColorA: { value: new THREE.Color(0xffe19c) },
+      uColorB: { value: new THREE.Color(0x93c5fd) },
+      uIntensity: { value: 0.28 },
+      uFoliageDapple: { value: 0.75 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform float uIntensity;
+      uniform float uFoliageDapple;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float dist = length(p * vec2(0.95, 1.15));
+        float soft = pow(clamp(1.0 - dist, 0.0, 1.0), 1.8);
+        // Subtle Gothic stained-glass mullion & swaying tree-leaf dapple on marble floor
+        float jewel = 0.5 + 0.5 * sin(vUv.x * 9.4247 + 0.4) * cos(vUv.y * 6.2831);
+        float leafWave = 0.5 + 0.5 * sin(vUv.x * 13.0 + uTime * 0.55) * cos(vUv.y * 10.0 - uTime * 0.42);
+        float dapple = mix(1.0, 0.68 + 0.36 * leafWave, uFoliageDapple);
+        vec3 col = mix(uColorA, uColorB, jewel * 0.2);
+        gl_FragColor = vec4(col, soft * dapple * uIntensity);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
   });
 }
 
@@ -273,41 +464,49 @@ export function buildSoloChurch(
 
   // --- Bright Luminous Basilica Physical Materials ---
   const marbleTex = createMarbleFloorTexture(maxAniso);
-  const floorMat = new THREE.MeshStandardMaterial({
+  const floorMat = new THREE.MeshPhysicalMaterial({
     map: marbleTex,
-    roughness: 0.18,
-    metalness: 0.1,
+    roughnessMap: textures.marbleRoughness,
+    roughness: 0.26,
+    metalness: 0.08,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.35,
   });
 
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0xfcf8f0,
+    color: 0xe8dbc8,
     map: textures.stoneAlbedo,
     bumpMap: textures.stoneBump,
-    bumpScale: 0.016,
-    roughness: 0.54,
-    metalness: 0.05,
+    bumpScale: 0.022,
+    roughness: 0.56,
+    metalness: 0.04,
   });
 
   const warmWallMat = new THREE.MeshStandardMaterial({
-    color: 0xf7f0e4,
+    color: 0xe0d1bc,
     map: textures.stoneAlbedo,
     bumpMap: textures.stoneBump,
-    bumpScale: 0.012,
+    bumpScale: 0.018,
     roughness: 0.64,
   });
 
-  // Luminous alabaster-ivory vaulted cathedral ceiling (bright, uplifting & airy!)
+  // Warm travertine-champagne vaulted cathedral ceiling harmonizing with exterior limestone
   const vaultMat = new THREE.MeshStandardMaterial({
-    color: 0xf5efe4,
+    color: 0xe6d9c6,
     map: textures.stoneAlbedo,
-    roughness: 0.68,
+    bumpMap: textures.stoneBump,
+    bumpScale: 0.014,
+    roughness: 0.66,
   });
 
-  // Warm golden honey-oak wooden pews & wainscoting
+  // Rich walnut-honey oak wooden pews & wainscoting with carved wood grain depth
   const pewWoodMat = new THREE.MeshStandardMaterial({
-    color: 0xa47148,
+    color: 0x8c5c38,
     map: textures.woodAlbedo,
-    roughness: 0.38,
+    bumpMap: textures.woodBump,
+    bumpScale: 0.02,
+    roughness: 0.4,
     metalness: 0.06,
   });
 
@@ -322,19 +521,19 @@ export function buildSoloChurch(
   });
 
   const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xffdf7e,
-    emissive: 0xe69f28,
-    emissiveIntensity: 0.68,
-    roughness: 0.16,
-    metalness: 0.92,
+    color: 0xf5d06c,
+    emissive: 0xc98a22,
+    emissiveIntensity: 0.24,
+    roughness: 0.2,
+    metalness: 0.9,
   });
 
   const radiantGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xfff4c2,
-    emissive: 0xffcc4d,
-    emissiveIntensity: 1.7,
-    roughness: 0.1,
-    metalness: 0.95,
+    color: 0xffeaa8,
+    emissive: 0xf5b942,
+    emissiveIntensity: 0.85,
+    roughness: 0.14,
+    metalness: 0.92,
   });
 
   const linenMat = new THREE.MeshStandardMaterial({
@@ -524,30 +723,27 @@ export function buildSoloChurch(
   ]);
   group.add(new THREE.Mesh(new THREE.TubeGeometry(triumphArchCurve, 24, 0.22, 10, false), goldMat));
 
-  // --- 4. 22 Luminous Stained-Glass Clerestory Windows, Twin Rose Windows & Sunbeam Shafts ---
+  // --- 4. 22 Luminous Stained-Glass Clerestory Windows, Twin Rose Windows & Real-Time Sunbeam Shafts ---
   const stainedTex = createStainedGlassTexture();
   const stainedMat = new THREE.MeshStandardMaterial({
     map: stainedTex,
     emissiveMap: stainedTex,
-    emissive: new THREE.Color(0xfff6dc),
-    emissiveIntensity: 1.85,
-    roughness: 0.14,
+    emissive: new THREE.Color(0xfff1cc),
+    emissiveIntensity: 1.05,
+    roughness: 0.16,
   });
 
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0c2,
-    transparent: true,
-    opacity: 0.12,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  // Separate East (+X, morning sun) and West (-X, afternoon sun) instanced volumetric God Ray shafts
+  const eastBeamMat = createGodRayShaderMaterial();
+  const westBeamMat = createGodRayShaderMaterial();
+  const floorSunPatchMat = createFloorSunPatchMaterial();
 
   const windowZs = [-18.75, -14.25, -9.75, -5.25, -0.75, 3.75, 8.25, 12.75, 17.25, 21.75, 26.25];
-  const beamMeshes: THREE.Mesh[] = [];
+  const activeBeamZs = isMobile ? windowZs.filter((_, idx) => idx % 2 === 0) : windowZs;
+  const floorSunPatches: { mesh: THREE.Mesh; baseZ: number }[] = [];
   const winPaneGeo = new THREE.PlaneGeometry(2.25, 7.0);
   const winFrameGeo = new THREE.BoxGeometry(0.18, 7.3, 2.52);
-  const beamGeo = new THREE.PlaneGeometry(2.7, 17.5);
+  const sunPatchGeo = new THREE.PlaneGeometry(6.0, 3.5);
 
   for (let wi = 0; wi < windowZs.length; wi++) {
     const wz = windowZs[wi];
@@ -561,42 +757,87 @@ export function buildSoloChurch(
       const frame = new THREE.Mesh(winFrameGeo, stoneMat);
       frame.position.set(side * 11.94, 7.0, wz);
       group.add(frame);
+    }
 
-      // Slanting morning-gold sunbeams (every bay on desktop, alternating bays on mobile for smoothness)
-      if (!isMobile || wi % 2 === 0) {
-        const beam = new THREE.Mesh(beamGeo, beamMat);
-        beam.position.set(side * 5.0, 5.9, wz + 0.35);
-        beam.rotation.z = side * 0.62;
-        beam.rotation.y = -side * 0.14;
-        group.add(beam);
-        beamMeshes.push(beam);
-      }
+    // Soft stained-glass sunlight pools projected onto the marble floor & aisle carpet
+    if (wi >= 1 && wi <= 8 && (!isMobile || wi % 2 === 1)) {
+      const patch = new THREE.Mesh(sunPatchGeo, floorSunPatchMat);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(0.5, 0.032, wz + 0.4);
+      group.add(patch);
+      floorSunPatches.push({ mesh: patch, baseZ: wz + 0.4 });
     }
   }
+
+  // GPU-Instanced Tapered 3D Volumetric God Ray Shafts (2 draw calls total for the entire cathedral!)
+  const baseBeamLen = 16.0;
+  const createInstancedBeamShafts = (
+    mat: THREE.ShaderMaterial,
+    count: number
+  ): THREE.InstancedMesh => {
+    const geo = new THREE.CylinderGeometry(0.92, 2.35, baseBeamLen, isMobile ? 12 : 18, 1, true);
+    const phases = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      phases[i] = (i * 0.37) % 1.0;
+    }
+    geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 4;
+    return mesh;
+  };
+
+  const eastBeamMesh = createInstancedBeamShafts(eastBeamMat, activeBeamZs.length);
+  const westBeamMesh = createInstancedBeamShafts(westBeamMat, activeBeamZs.length);
+  group.add(eastBeamMesh, westBeamMesh);
+
+  const _beamDummy = new THREE.Object3D();
+  const updateBeamShaftTransforms = (
+    mesh: THREE.InstancedMesh,
+    side: 1 | -1,
+    floorLandX: number
+  ) => {
+    const topX = side * 11.45;
+    const topY = 8.65;
+    const botY = -0.35;
+    const dx = topX - floorLandX;
+    const dy = topY - botY;
+    const len = Math.hypot(dx, dy);
+    // Negative Z rotation tilts +Y (window top) toward +X (East); positive Z tilts +Y toward -X (West)
+    const rotZ = -Math.atan2(dx, dy);
+    const midX = (topX + floorLandX) * 0.5;
+    const midY = (topY + botY) * 0.5;
+    const scaleY = len / baseBeamLen;
+
+    for (let i = 0; i < activeBeamZs.length; i++) {
+      const wz = activeBeamZs[i];
+      _beamDummy.position.set(midX, midY, wz + 0.25);
+      _beamDummy.rotation.set(0, -side * 0.08, rotZ);
+      _beamDummy.scale.set(1, scaleY, 1);
+      _beamDummy.updateMatrix();
+      mesh.setMatrixAt(i, _beamDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+  updateBeamShaftTransforms(eastBeamMesh, 1, 0.2);
+  updateBeamShaftTransforms(westBeamMesh, -1, -0.2);
 
   // Grand Apse Rose Window high above the Radiant Crucifix
   const roseTex = createRoseWindowTexture();
   const roseMat = new THREE.MeshStandardMaterial({
     map: roseTex,
     emissiveMap: roseTex,
-    emissive: new THREE.Color(0xfff6d6),
-    emissiveIntensity: 1.9,
-    roughness: 0.16,
+    emissive: new THREE.Color(0xfff0c4),
+    emissiveIntensity: 1.15,
+    roughness: 0.18,
   });
   const roseWindow = new THREE.Mesh(new THREE.CircleGeometry(3.6, 44), roseMat);
   roseWindow.position.set(0, 11.8, -24.12);
   group.add(roseWindow);
 
-  // Heavenly golden light cone cascading softly from the Rose Window onto the Crucifix
-  const gloryConeMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0be,
-    transparent: true,
-    opacity: 0.16,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const gloryCone = new THREE.Mesh(new THREE.ConeGeometry(5.4, 13.8, 24, 1, true), gloryConeMat);
+  // Heavenly volumetric golden light cone cascading softly from the Rose Window onto the Crucifix
+  const gloryConeMat = createGloryConeShaderMaterial();
+  const gloryCone = new THREE.Mesh(new THREE.ConeGeometry(5.8, 14.2, 32, 1, true), gloryConeMat);
   gloryCone.position.set(0, 6.7, -21.0);
   group.add(gloryCone);
 
@@ -712,39 +953,6 @@ export function buildSoloChurch(
   altarCrossHalo.position.set(0, 1.62, -0.38);
   altarGroup.add(altarCrossHalo);
 
-  // 4 Marble Floral Urns with White Lilies & Golden Foliage Flanking the Sanctuary
-  const lilyMat = new THREE.MeshStandardMaterial({
-    color: 0xfffef8,
-    emissive: 0xfff3d6,
-    emissiveIntensity: 0.25,
-    roughness: 0.35,
-  });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x3f7d58, roughness: 0.75 });
-  for (const [fx, fz] of [
-    [-2.7, -17.5],
-    [2.7, -17.5],
-    [-4.1, -19.2],
-    [4.1, -19.2],
-  ]) {
-    const urn = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.18, 0.56, 10), stoneMat);
-    urn.position.set(fx, altarElevation + 0.28, fz);
-    group.add(urn);
-    const urnRim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.03, 6, 14), goldMat);
-    urnRim.rotation.x = Math.PI / 2;
-    urnRim.position.set(fx, altarElevation + 0.56, fz);
-    group.add(urnRim);
-    const foliage = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), leafMat);
-    foliage.position.set(fx, altarElevation + 0.72, fz);
-    group.add(foliage);
-    for (let k = 0; k < 5; k++) {
-      const ka = (k / 5) * Math.PI * 2;
-      const flower = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.16, 6), lilyMat);
-      flower.rotation.x = Math.PI;
-      flower.position.set(fx + Math.cos(ka) * 0.22, altarElevation + 0.94, fz + Math.sin(ka) * 0.22);
-      group.add(flower);
-    }
-  }
-
   // 1. CENTER: Grand Radiant High-Resolution Crucifix (Tượng Thánh Giá Rực Rỡ) behind the High Altar
   const centerCrucifix = buildSacredStatue(textures, {
     centerpieceId: 'crucifix_altar',
@@ -784,9 +992,202 @@ export function buildSoloChurch(
   rightJosephStatue.group.rotation.y = -0.24;
   group.add(rightJosephStatue.group);
 
-  // --- 6. 12 Hanging Gilded-Brass & Sparkling Crystal Cathedral Chandeliers Along the Long Nave ---
+  // --- 2 Graceful Rows of Pure-White Sanctuary Flowers Beneath Our Lady & Saint Joseph Altars ---
+  const whitePetalMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xfff6e5,
+    emissiveIntensity: 0.16,
+    roughness: 0.34,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const stamenGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xf7d26a,
+    emissive: 0xd99b26,
+    emissiveIntensity: 0.22,
+    roughness: 0.42,
+  });
+  const babyBreathMat = new THREE.MeshStandardMaterial({
+    color: 0xfefefe,
+    emissive: 0xf8f5ee,
+    emissiveIntensity: 0.2,
+    roughness: 0.4,
+  });
+  const floralLeafMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, // tinted per-instance via setColorAt for natural lush foliage depth
+    roughness: 0.68,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const mossBedMat = new THREE.MeshStandardMaterial({
+    color: 0x244630,
+    roughness: 0.92,
+  });
+
+  // Sculpted white lily/chalice blossom via LatheGeometry (graceful flared petals)
+  const lilyProfile = [
+    new THREE.Vector2(0.012, 0.0),
+    new THREE.Vector2(0.032, 0.045),
+    new THREE.Vector2(0.072, 0.095),
+    new THREE.Vector2(0.112, 0.135),
+    new THREE.Vector2(0.128, 0.155),
+    new THREE.Vector2(0.105, 0.145),
+  ];
+  const whiteBlossomGeo = new THREE.LatheGeometry(lilyProfile, isMobile ? 8 : 12);
+  const stamenGeo = new THREE.SphereGeometry(0.024, 6, 6);
+  const babyBreathGeo = new THREE.SphereGeometry(0.022, 6, 6);
+
+  // Curved botanical leaf blade shape
+  const leafShape = new THREE.Shape();
+  leafShape.moveTo(0, 0);
+  leafShape.quadraticCurveTo(0.06, 0.14, 0, 0.32);
+  leafShape.quadraticCurveTo(-0.06, 0.14, 0, 0);
+  const leafBladeGeo = new THREE.ShapeGeometry(leafShape, 5);
+
+  const buildWhiteFlowerRow = (anchorX: number, anchorZ: number, rotY: number) => {
+    const rowHolder = new THREE.Group();
+    rowHolder.position.set(anchorX, altarElevation, anchorZ);
+    rowHolder.rotation.y = rotY;
+
+    // Nested directly along the front base of the side altar pedestal
+    const flowerRow = new THREE.Group();
+    flowerRow.position.set(0, 0, 1.2);
+    rowHolder.add(flowerRow);
+
+    const rowW = 3.12;
+    const troughH = 0.22;
+    const troughD = 0.44;
+
+    // Low carved cream-marble floral trough with gilded top trim & mossy bed
+    const trough = new THREE.Mesh(new THREE.BoxGeometry(rowW, troughH, troughD), stoneMat);
+    trough.position.y = troughH * 0.5;
+    trough.receiveShadow = true;
+    flowerRow.add(trough);
+
+    const troughGoldTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(rowW + 0.04, 0.032, troughD + 0.04),
+      goldMat
+    );
+    troughGoldTrim.position.y = troughH + 0.01;
+    flowerRow.add(troughGoldTrim);
+
+    const mossBed = new THREE.Mesh(
+      new THREE.BoxGeometry(rowW - 0.12, 0.05, troughD - 0.1),
+      mossBedMat
+    );
+    mossBed.position.y = troughH + 0.025;
+    flowerRow.add(mossBed);
+
+    // 2 staggered lush rows of sculpted white blossoms (back taller row + front cascading row)
+    const backCount = isMobile ? 11 : 15;
+    const frontCount = isMobile ? 12 : 16;
+    const totalBlossoms = backCount + frontCount;
+    const blossomsInst = new THREE.InstancedMesh(whiteBlossomGeo, whitePetalMat, totalBlossoms);
+    const stamensInst = new THREE.InstancedMesh(stamenGeo, stamenGoldMat, totalBlossoms);
+
+    const fDummy = new THREE.Object3D();
+    let idx = 0;
+    const placeBlossom = (bx: number, by: number, bz: number, tiltX: number, tiltZ: number, sc: number) => {
+      fDummy.position.set(bx, by, bz);
+      fDummy.rotation.set(tiltX, (idx * 1.13) % (Math.PI * 2), tiltZ);
+      fDummy.scale.setScalar(sc);
+      fDummy.updateMatrix();
+      blossomsInst.setMatrixAt(idx, fDummy.matrix);
+
+      // Golden pollen center seated inside the white petal chalice
+      fDummy.position.set(
+        bx + Math.sin(tiltZ) * -0.055,
+        by + Math.cos(tiltX) * 0.075 * sc,
+        bz + Math.sin(tiltX) * 0.075 * sc
+      );
+      fDummy.rotation.set(0, 0, 0);
+      fDummy.scale.setScalar(sc * 0.95);
+      fDummy.updateMatrix();
+      stamensInst.setMatrixAt(idx, fDummy.matrix);
+      idx += 1;
+    };
+
+    const usableW = rowW - 0.34;
+    for (let i = 0; i < backCount; i++) {
+      const t = backCount > 1 ? i / (backCount - 1) : 0.5;
+      const bx = -usableW * 0.5 + t * usableW;
+      const archH = Math.sin(t * Math.PI) * 0.08;
+      const by = troughH + 0.19 + archH + ((i % 3) - 1) * 0.018;
+      const bz = -0.09 + ((i % 2) - 0.5) * 0.04;
+      placeBlossom(bx, by, bz, 0.24 + (i % 3) * 0.05, (t - 0.5) * 0.14, 1.02 + (i % 3) * 0.09);
+    }
+
+    for (let i = 0; i < frontCount; i++) {
+      const t = frontCount > 1 ? i / (frontCount - 1) : 0.5;
+      const bx = -usableW * 0.5 + t * usableW;
+      const archH = Math.sin(t * Math.PI) * 0.055;
+      const by = troughH + 0.11 + archH + ((i % 2) - 0.5) * 0.022;
+      const bz = 0.09 + ((i % 3) - 1) * 0.03;
+      placeBlossom(bx, by, bz, 0.48 + (i % 2) * 0.08, (t - 0.5) * 0.18, 0.92 + (i % 3) * 0.08);
+    }
+
+    blossomsInst.instanceMatrix.needsUpdate = true;
+    stamensInst.instanceMatrix.needsUpdate = true;
+    blossomsInst.computeBoundingSphere();
+    stamensInst.computeBoundingSphere();
+    flowerRow.add(blossomsInst, stamensInst);
+
+    // Lush emerald leaf blades fanning around the white blossoms
+    const leafCount = isMobile ? 30 : 48;
+    const leavesInst = new THREE.InstancedMesh(leafBladeGeo, floralLeafMat, leafCount);
+    const leafColor = new THREE.Color();
+    for (let i = 0; i < leafCount; i++) {
+      const t = i / (leafCount - 1);
+      const lx = -usableW * 0.52 + t * (usableW * 1.04);
+      const isFront = i % 2 === 0;
+      const lz = isFront ? 0.14 : -0.11;
+      const ly = troughH + 0.045;
+      fDummy.position.set(lx, ly, lz);
+      fDummy.rotation.set(
+        isFront ? 0.65 + (i % 3) * 0.14 : -0.35 - (i % 3) * 0.1,
+        (i * 0.85) % (Math.PI * 2),
+        ((i % 5) - 2) * 0.22
+      );
+      fDummy.scale.set(0.95 + (i % 3) * 0.14, 0.85 + (i % 4) * 0.12, 1);
+      fDummy.updateMatrix();
+      leavesInst.setMatrixAt(i, fDummy.matrix);
+
+      leafColor.setHSL(0.38 + (i % 4) * 0.012, 0.44, 0.22 + (i % 3) * 0.05);
+      leavesInst.setColorAt(i, leafColor);
+    }
+    leavesInst.instanceMatrix.needsUpdate = true;
+    if (leavesInst.instanceColor) leavesInst.instanceColor.needsUpdate = true;
+    leavesInst.computeBoundingSphere();
+    flowerRow.add(leavesInst);
+
+    // Delicate white baby's-breath buds accenting between blossoms
+    const budCount = isMobile ? 22 : 36;
+    const budsInst = new THREE.InstancedMesh(babyBreathGeo, babyBreathMat, budCount);
+    for (let i = 0; i < budCount; i++) {
+      const t = i / (budCount - 1);
+      const bx = -usableW * 0.5 + t * usableW;
+      const by = troughH + 0.14 + Math.sin(t * Math.PI) * 0.07 + ((i * 37) % 10) * 0.012;
+      const bz = -0.12 + ((i * 53) % 10) * 0.028;
+      fDummy.position.set(bx, by, bz);
+      fDummy.rotation.set(0, 0, 0);
+      fDummy.scale.setScalar(0.75 + (i % 3) * 0.22);
+      fDummy.updateMatrix();
+      budsInst.setMatrixAt(i, fDummy.matrix);
+    }
+    budsInst.instanceMatrix.needsUpdate = true;
+    budsInst.computeBoundingSphere();
+    flowerRow.add(budsInst);
+
+    group.add(rowHolder);
+  };
+
+  buildWhiteFlowerRow(-6.15, -18.9, 0.24);
+  buildWhiteFlowerRow(6.15, -18.9, -0.24);
+
+  // --- 6. 12 Hanging Gilded-Brass & Sparkling Crystal Cathedral Chandeliers (Soft Warm Candle Glow) ---
   const chandeliers: THREE.Group[] = [];
-  const chandelierBulbMat = new THREE.MeshBasicMaterial({ color: 0xfff3cc });
+  const chandelierGlowMats: THREE.SpriteMaterial[] = [];
+  const chandelierBulbMat = new THREE.MeshBasicMaterial({ color: 0xffe4a8 });
   const chandelierZs = [-12.0, -5.6, 0.8, 7.2, 13.6, 20.0];
 
   for (const cz of chandelierZs) {
@@ -807,7 +1208,7 @@ export function buildSoloChurch(
       innerRing.position.y = 0.32;
       ch.add(innerRing);
 
-      // 8 warm candle lights around each chandelier crown
+      // 8 soft warm candle lights around each chandelier crown
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
         const lx = Math.cos(a) * 0.98;
@@ -817,30 +1218,36 @@ export function buildSoloChurch(
         cup.position.set(lx, 0.1, lz);
         ch.add(cup);
 
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), chandelierBulbMat);
-        bulb.scale.set(0.8, 1.45, 0.8);
-        bulb.position.set(lx, 0.25, lz);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), chandelierBulbMat);
+        bulb.scale.set(0.75, 1.35, 0.75);
+        bulb.position.set(lx, 0.24, lz);
         ch.add(bulb);
       }
 
-      const glowSprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: textures.glowSprite,
-          color: 0xffe49e,
-          transparent: true,
-          opacity: 0.72,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      glowSprite.scale.set(5.2, 5.2, 1);
+      const glowMat = new THREE.SpriteMaterial({
+        map: textures.glowSprite,
+        color: 0xffd07a,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      chandelierGlowMats.push(glowMat);
+      const glowSprite = new THREE.Sprite(glowMat);
+      glowSprite.scale.set(2.85, 2.85, 1);
       glowSprite.position.y = 0.18;
       ch.add(glowSprite);
 
-      // Sparkling crystal drop prism under each chandelier
+      // Delicate crystal drop prism under each chandelier
       const crystalDrop = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.16, 0),
-        new THREE.MeshBasicMaterial({ color: 0xffffff })
+        new THREE.OctahedronGeometry(0.15, 0),
+        new THREE.MeshStandardMaterial({
+          color: 0xfff6e5,
+          emissive: 0xffdf99,
+          emissiveIntensity: 0.35,
+          roughness: 0.08,
+          metalness: 0.25,
+        })
       );
       crystalDrop.scale.set(0.75, 1.5, 0.75);
       crystalDrop.position.y = -0.38;
@@ -1091,6 +1498,8 @@ export function buildSoloChurch(
     uniforms: {
       uTime: { value: 0 },
       uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+      uBrightness: { value: 0.9 },
+      uColorTint: { value: new THREE.Color(0xffe8a6) },
     },
     vertexShader: `
       uniform float uTime;
@@ -1111,6 +1520,8 @@ export function buildSoloChurch(
       }
     `,
     fragmentShader: `
+      uniform float uBrightness;
+      uniform vec3 uColorTint;
       varying float vTwinkle;
       varying float vSeed;
       void main() {
@@ -1122,8 +1533,8 @@ export function buildSoloChurch(
         float crossGlint = exp(-abs(uv.x) * 18.0) * exp(-abs(uv.y) * 5.0)
                          + exp(-abs(uv.y) * 18.0) * exp(-abs(uv.x) * 5.0);
         float intensity = clamp(core + crossGlint * 0.45, 0.0, 1.0);
-        vec3 col = mix(vec3(1.0, 0.88, 0.5), vec3(1.0, 0.99, 0.94), step(0.55, vSeed));
-        gl_FragColor = vec4(col, intensity * vTwinkle * 0.9);
+        vec3 col = mix(uColorTint, vec3(1.0, 0.99, 0.94), step(0.58, vSeed));
+        gl_FragColor = vec4(col, intensity * vTwinkle * uBrightness);
       }
     `,
     transparent: true,
@@ -1134,65 +1545,87 @@ export function buildSoloChurch(
   dustPoints.frustumCulled = false;
   group.add(dustPoints);
 
-  // --- 10. Bright Sunlit, Airy & Radiant Cathedral Lighting Rig ---
-  const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe8d9c4, isMobile ? 2.45 : 2.25);
+  // --- 10. Balanced, Serene & Real-Time Responsive Cathedral Lighting Rig (Never Glaring) ---
+  const hemiLight = new THREE.HemisphereLight(0xfae8cc, 0x6b5845, isMobile ? 0.92 : 0.82);
   group.add(hemiLight);
 
-  const sunKeyLight = new THREE.DirectionalLight(0xfff6e3, 2.85);
-  sunKeyLight.position.set(-16, 18, 6);
+  const sunKeyLight = new THREE.DirectionalLight(0xffe2ad, 1.38);
+  sunKeyLight.position.set(18, 16, 4);
   sunKeyLight.castShadow = !isMobile;
   if (!isMobile) {
     sunKeyLight.shadow.mapSize.set(1024, 1024);
+    sunKeyLight.shadow.radius = 3;
     sunKeyLight.shadow.camera.near = 2;
     sunKeyLight.shadow.camera.far = 65;
-    sunKeyLight.shadow.camera.left = -22;
-    sunKeyLight.shadow.camera.right = 22;
-    sunKeyLight.shadow.camera.top = 28;
-    sunKeyLight.shadow.camera.bottom = -28;
+    sunKeyLight.shadow.camera.left = -20;
+    sunKeyLight.shadow.camera.right = 20;
+    sunKeyLight.shadow.camera.top = 24;
+    sunKeyLight.shadow.camera.bottom = -24;
     sunKeyLight.shadow.bias = -0.0005;
     sunKeyLight.shadow.normalBias = 0.025;
   }
   group.add(sunKeyLight);
 
-  // Radiant golden sanctuary spotlight flooding the High Altar & Crucifix
-  const altarGlowLight = new THREE.PointLight(0xffe29c, 9.8, 38, 1.15);
-  altarGlowLight.position.set(0, 6.2, -16.8);
+  // Warm intimate amber spotlight focused gently on the High Altar & Crucifix
+  const altarGlowLight = new THREE.PointLight(0xffcf78, 3.6, 30, 1.45);
+  altarGlowLight.position.set(0, 5.8, -16.8);
   group.add(altarGlowLight);
 
-  // Bright sunlit ivory-gold nave illumination spanning the elongated 58m cathedral
-  const naveWarmLight = new THREE.PointLight(0xfff0cc, 7.6, 44, 1.2);
-  naveWarmLight.position.set(0, 8.8, -1.5);
+  // Soft balanced chandelier ambient glow spanning the cathedral nave
+  const naveWarmLight = new THREE.PointLight(0xffdba0, 2.35, 36, 1.5);
+  naveWarmLight.position.set(0, 8.2, -1.5);
   group.add(naveWarmLight);
 
+  let midRearNaveLight: THREE.PointLight | null = null;
+  let loftLight: THREE.PointLight | null = null;
   if (!isMobile) {
-    const midRearNaveLight = new THREE.PointLight(0xfff2d2, 6.2, 40, 1.25);
-    midRearNaveLight.position.set(0, 8.6, 13.5);
+    midRearNaveLight = new THREE.PointLight(0xffe0ad, 2.0, 34, 1.5);
+    midRearNaveLight.position.set(0, 8.2, 13.5);
     group.add(midRearNaveLight);
 
-    const loftLight = new THREE.PointLight(0xffebc2, 4.8, 30, 1.3);
-    loftLight.position.set(0, 9.2, 24.5);
+    loftLight = new THREE.PointLight(0xffd79a, 1.5, 26, 1.55);
+    loftLight.position.set(0, 8.8, 24.5);
     group.add(loftLight);
   }
 
-  // Bright, airy sunlit champagne-ivory cathedral mist
-  const fog = new THREE.FogExp2(0xd9cebc, 0.0034);
-  const backgroundColor = new THREE.Color(0xdfd5c5);
+  // Warm, peaceful stone cathedral haze — crisp sightlines with soft atmospheric depth
+  const fog = new THREE.FogExp2(0x9a8976, 0.0032);
+  const backgroundColor = new THREE.Color(0x9a8976);
 
-  return {
+  // Dynamic interior mood parameters synchronized to real-world time of day
+  let lastClockSyncSec = -10;
+  let baseAltarInt = 3.6;
+  let baseNaveInt = 2.35;
+  let eastBeamBase = 0.28;
+  let westBeamBase = 0.14;
+  let gloryBase = 0.24;
+  let patchBase = 0.28;
+
+  const _morningBeamCol = new THREE.Color(0xffe6a6);
+  const _morningAccentCol = new THREE.Color(0xffbd59);
+  const _noonBeamCol = new THREE.Color(0xfff4d8);
+  const _noonAccentCol = new THREE.Color(0xffdf99);
+  const _afternoonBeamCol = new THREE.Color(0xffc978);
+  const _afternoonAccentCol = new THREE.Color(0xff9642);
+  const _dayFogCol = new THREE.Color(0xb09f89);
+  const _nightFogCol = new THREE.Color(0x181310);
+
+  const soloChurchInstance: SoloChurchInstance = {
     group,
     fog,
     backgroundColor,
-    exposure: 1.46,
-    cameraFov: 58,
+    exposure: 1.0,
+    environmentIntensity: 0.3,
+    cameraFov: 56,
     seats,
     defaultSeatIndex,
     clickableSeats,
     candleSlots,
     walkBounds: {
-      minX: -10.2,
-      maxX: 10.2,
-      minZ: -13.6,
-      maxZ: 27.2,
+      minX: -7.1,
+      maxX: 7.1,
+      minZ: -12.6,
+      maxZ: 25.0,
       floorY: 0,
       altarLookAt: altarFocus,
     },
@@ -1206,21 +1639,246 @@ export function buildSoloChurch(
       leftMaryStatue.update(elapsed);
       rightJosephStatue.update(elapsed);
 
-      // Gentle luminous sanctuary & candle shimmer
-      altarGlowLight.intensity = 9.5 + Math.sin(elapsed * 2.2) * 0.45 + Math.cos(elapsed * 4.8) * 0.18;
-      naveWarmLight.intensity = 7.4 + Math.sin(elapsed * 1.7) * 0.28;
-      gloryConeMat.opacity = 0.14 + Math.sin(elapsed * 1.1) * 0.035;
+      // Sync cathedral volumetric God Rays, floor light pools & sacred night mood every 2s
+      if (elapsed - lastClockSyncSec >= 2.0 || lastClockSyncSec < 0) {
+        lastClockSyncSec = elapsed;
+        const { phase, hourFloat } = getVietnamTimePhase(new Date());
+
+        if (phase === 'morning') {
+          // Luminous volumetric morning God Rays piercing through East (+X) clerestory windows & tree canopy!
+          eastBeamMesh.visible = true;
+          westBeamMesh.visible = true;
+          floorSunPatches.forEach((p) => {
+            p.mesh.visible = true;
+          });
+          const morningT = THREE.MathUtils.clamp((hourFloat - 5.2) / 5.2, 0, 1);
+          const eastLandX = THREE.MathUtils.lerp(-2.2, 2.8, morningT);
+          updateBeamShaftTransforms(eastBeamMesh, 1, eastLandX);
+          updateBeamShaftTransforms(westBeamMesh, -1, -3.6);
+          floorSunPatches.forEach((p) => {
+            p.mesh.position.x = eastLandX + 0.45;
+          });
+
+          eastBeamMat.uniforms.uColor.value.copy(_morningBeamCol);
+          eastBeamMat.uniforms.uAccentColor.value.copy(_morningAccentCol);
+          eastBeamMat.uniforms.uParams.value.set(0.46, 0.95, 0.95, 0.42);
+          westBeamMat.uniforms.uColor.value.copy(_morningBeamCol);
+          westBeamMat.uniforms.uAccentColor.value.copy(_morningAccentCol);
+          westBeamMat.uniforms.uParams.value.set(0.08, 0.65, 0.35, 0.18);
+          floorSunPatchMat.uniforms.uColorA.value.copy(_morningBeamCol);
+          floorSunPatchMat.uniforms.uFoliageDapple.value = 0.9;
+          gloryConeMat.uniforms.uColor.value.setHex(0xfff0be);
+          eastBeamBase = 0.46;
+          westBeamBase = 0.08;
+          gloryBase = 0.34;
+          patchBase = 0.4;
+
+          sunKeyLight.color.setHex(0xffe1a3);
+          sunKeyLight.intensity = 1.72;
+          sunKeyLight.position.set(18, THREE.MathUtils.lerp(13, 21, morningT), 5);
+          hemiLight.color.setHex(0xfae8cc);
+          hemiLight.groundColor.setHex(0x6b5845);
+          hemiLight.intensity = isMobile ? 0.92 : 0.82;
+          stainedMat.emissive.setHex(0xfff1cc);
+          stainedMat.emissiveIntensity = 1.32;
+          roseMat.emissive.setHex(0xfff0c4);
+          roseMat.emissiveIntensity = 1.38;
+          whitePetalMat.emissiveIntensity = 0.16;
+          altarGlowLight.color.setHex(0xffd27d);
+          altarGlowLight.distance = 30;
+          altarGlowLight.decay = 1.45;
+          baseAltarInt = 3.1;
+          baseNaveInt = 1.85;
+          chandelierBulbMat.color.setHex(0xffe4a8);
+          chandelierGlowMats.forEach((m) => {
+            m.opacity = 0.24;
+          });
+          dustMat.uniforms.uBrightness.value = 0.96;
+          dustMat.uniforms.uColorTint.value.setHex(0xffebad);
+          fog.density = 0.0032;
+          fog.color.copy(_dayFogCol);
+          backgroundColor.copy(_dayFogCol);
+          soloChurchInstance.exposure = 1.02;
+          soloChurchInstance.environmentIntensity = 0.32;
+        } else if (phase === 'noon') {
+          // Serene luminous midday shafts streaming down both flanks onto the marble nave
+          eastBeamMesh.visible = true;
+          westBeamMesh.visible = true;
+          floorSunPatches.forEach((p, idx) => {
+            p.mesh.visible = true;
+            p.mesh.position.x = idx % 2 === 0 ? 3.2 : -3.2;
+          });
+          updateBeamShaftTransforms(eastBeamMesh, 1, 3.4);
+          updateBeamShaftTransforms(westBeamMesh, -1, -3.4);
+          eastBeamMat.uniforms.uColor.value.copy(_noonBeamCol);
+          eastBeamMat.uniforms.uAccentColor.value.copy(_noonAccentCol);
+          eastBeamMat.uniforms.uParams.value.set(0.24, 0.7, 0.35, 0.25);
+          westBeamMat.uniforms.uColor.value.copy(_noonBeamCol);
+          westBeamMat.uniforms.uAccentColor.value.copy(_noonAccentCol);
+          westBeamMat.uniforms.uParams.value.set(0.24, 0.7, 0.35, 0.25);
+          floorSunPatchMat.uniforms.uColorA.value.copy(_noonBeamCol);
+          floorSunPatchMat.uniforms.uFoliageDapple.value = 0.35;
+          gloryConeMat.uniforms.uColor.value.setHex(0xfff0be);
+          eastBeamBase = 0.24;
+          westBeamBase = 0.24;
+          gloryBase = 0.24;
+          patchBase = 0.25;
+
+          sunKeyLight.color.setHex(0xfff1d6);
+          sunKeyLight.intensity = 1.56;
+          sunKeyLight.position.set(4, 24, 2);
+          hemiLight.color.setHex(0xfae8cc);
+          hemiLight.groundColor.setHex(0x6b5845);
+          hemiLight.intensity = isMobile ? 0.94 : 0.84;
+          stainedMat.emissive.setHex(0xfff1cc);
+          stainedMat.emissiveIntensity = 1.18;
+          roseMat.emissive.setHex(0xfff0c4);
+          roseMat.emissiveIntensity = 1.24;
+          whitePetalMat.emissiveIntensity = 0.14;
+          altarGlowLight.color.setHex(0xffd27d);
+          altarGlowLight.distance = 30;
+          altarGlowLight.decay = 1.45;
+          baseAltarInt = 2.95;
+          baseNaveInt = 1.8;
+          chandelierBulbMat.color.setHex(0xffe4a8);
+          chandelierGlowMats.forEach((m) => {
+            m.opacity = 0.22;
+          });
+          dustMat.uniforms.uBrightness.value = 0.82;
+          dustMat.uniforms.uColorTint.value.setHex(0xfff1c9);
+          fog.density = 0.0032;
+          fog.color.copy(_dayFogCol);
+          backgroundColor.copy(_dayFogCol);
+          soloChurchInstance.exposure = 1.01;
+          soloChurchInstance.environmentIntensity = 0.32;
+        } else if (phase === 'afternoon') {
+          // Golden-hour amber shafts streaming from the West (-X) stained-glass windows
+          eastBeamMesh.visible = true;
+          westBeamMesh.visible = true;
+          const aftT = THREE.MathUtils.clamp((hourFloat - 15.0) / 3.7, 0, 1);
+          const westLandX = THREE.MathUtils.lerp(-2.6, 2.2, aftT);
+          updateBeamShaftTransforms(westBeamMesh, -1, westLandX);
+          updateBeamShaftTransforms(eastBeamMesh, 1, 3.6);
+          floorSunPatches.forEach((p) => {
+            p.mesh.visible = true;
+            p.mesh.position.x = westLandX - 0.35;
+          });
+          eastBeamMat.uniforms.uColor.value.copy(_afternoonBeamCol);
+          eastBeamMat.uniforms.uAccentColor.value.copy(_afternoonAccentCol);
+          eastBeamMat.uniforms.uParams.value.set(0.08, 0.65, 0.3, 0.18);
+          westBeamMat.uniforms.uColor.value.copy(_afternoonBeamCol);
+          westBeamMat.uniforms.uAccentColor.value.copy(_afternoonAccentCol);
+          westBeamMat.uniforms.uParams.value.set(0.32, 0.82, 0.65, 0.3);
+          floorSunPatchMat.uniforms.uColorA.value.copy(_afternoonBeamCol);
+          floorSunPatchMat.uniforms.uFoliageDapple.value = 0.55;
+          gloryConeMat.uniforms.uColor.value.setHex(0xffe6a8);
+          eastBeamBase = 0.08;
+          westBeamBase = 0.32;
+          gloryBase = 0.24;
+          patchBase = 0.28;
+
+          sunKeyLight.color.setHex(0xffcb82);
+          sunKeyLight.intensity = 1.38;
+          sunKeyLight.position.set(-18, THREE.MathUtils.lerp(19, 12, aftT), 5);
+          hemiLight.color.setHex(0xedd5b8);
+          hemiLight.groundColor.setHex(0x5a4636);
+          hemiLight.intensity = isMobile ? 0.8 : 0.72;
+          stainedMat.emissive.setHex(0xffe6b8);
+          stainedMat.emissiveIntensity = 1.06;
+          roseMat.emissive.setHex(0xffe4b0);
+          roseMat.emissiveIntensity = 1.15;
+          whitePetalMat.emissiveIntensity = 0.16;
+          altarGlowLight.color.setHex(0xffc970);
+          altarGlowLight.distance = 28;
+          altarGlowLight.decay = 1.5;
+          baseAltarInt = 3.2;
+          baseNaveInt = 1.95;
+          chandelierBulbMat.color.setHex(0xffdfa0);
+          chandelierGlowMats.forEach((m) => {
+            m.opacity = 0.28;
+          });
+          dustMat.uniforms.uBrightness.value = 0.78;
+          dustMat.uniforms.uColorTint.value.setHex(0xffd78c);
+          fog.density = 0.0036;
+          fog.color.copy(_dayFogCol).lerp(_nightFogCol, 0.42);
+          backgroundColor.copy(fog.color);
+          soloChurchInstance.exposure = 0.96;
+          soloChurchInstance.environmentIntensity = 0.26;
+        } else {
+          // Deep Sacred Nighttime Sanctuary: pure warm dark candlelit atmosphere (NO moonlight rays or blue tint!)
+          eastBeamMesh.visible = false;
+          westBeamMesh.visible = false;
+          floorSunPatches.forEach((p) => {
+            p.mesh.visible = false;
+          });
+          eastBeamBase = 0;
+          westBeamBase = 0;
+          patchBase = 0;
+          gloryConeMat.uniforms.uColor.value.setHex(0xffd788);
+          gloryBase = 0.08;
+
+          sunKeyLight.color.setHex(0xffd296);
+          sunKeyLight.intensity = 0.14;
+          sunKeyLight.position.set(0, 18, -6);
+          hemiLight.color.setHex(0x6b533c);
+          hemiLight.groundColor.setHex(0x1c140e);
+          hemiLight.intensity = isMobile ? 0.24 : 0.19;
+          stainedMat.emissive.setHex(0xffcc85);
+          stainedMat.emissiveIntensity = 0.16;
+          roseMat.emissive.setHex(0xffd388);
+          roseMat.emissiveIntensity = 0.34;
+          // Pure white flowers gently catch warm candlelight in the sacred evening dimness
+          whitePetalMat.emissiveIntensity = 0.2;
+          altarGlowLight.color.setHex(0xffb95a);
+          altarGlowLight.distance = 24;
+          altarGlowLight.decay = 1.65;
+          baseAltarInt = 2.85;
+          baseNaveInt = 0.9;
+          chandelierBulbMat.color.setHex(0xffc975);
+          chandelierGlowMats.forEach((m) => {
+            m.opacity = 0.26;
+          });
+          dustMat.uniforms.uBrightness.value = 0.44;
+          dustMat.uniforms.uColorTint.value.setHex(0xffc36e);
+          fog.density = 0.0052;
+          fog.color.copy(_nightFogCol);
+          backgroundColor.copy(_nightFogCol);
+          soloChurchInstance.exposure = 0.76;
+          soloChurchInstance.environmentIntensity = 0.11;
+        }
+
+        if (midRearNaveLight) {
+          midRearNaveLight.intensity = baseNaveInt * (phase === 'night' ? 0.72 : 0.85);
+        }
+        if (loftLight) {
+          loftLight.intensity = baseNaveInt * (phase === 'night' ? 0.52 : 0.65);
+        }
+      }
+
+      // Gentle candlelit breathing & living volumetric God Ray shimmer
+      altarGlowLight.intensity =
+        baseAltarInt + Math.sin(elapsed * 2.1) * 0.2 + Math.cos(elapsed * 4.4) * 0.08;
+      naveWarmLight.intensity = baseNaveInt + Math.sin(elapsed * 1.6) * 0.09;
+
+      eastBeamMat.uniforms.uTime.value = elapsed;
+      eastBeamMat.uniforms.uParams.value.x =
+        eastBeamBase * (0.93 + Math.sin(elapsed * 0.55) * 0.07);
+      westBeamMat.uniforms.uTime.value = elapsed;
+      westBeamMat.uniforms.uParams.value.x =
+        westBeamBase * (0.93 + Math.cos(elapsed * 0.52) * 0.07);
+      gloryConeMat.uniforms.uTime.value = elapsed;
+      gloryConeMat.uniforms.uIntensity.value =
+        gloryBase * (0.91 + Math.sin(elapsed * 1.05) * 0.09);
+      floorSunPatchMat.uniforms.uTime.value = elapsed;
+      floorSunPatchMat.uniforms.uIntensity.value =
+        patchBase * (0.94 + Math.sin(elapsed * 0.6) * 0.06);
 
       // Subtle breathing sway on hanging chandeliers
       chandeliers.forEach((ch, idx) => {
-        ch.rotation.z = Math.sin(elapsed * 0.45 + idx) * 0.012;
-      });
-
-      // Soft sunbeam shimmer
-      beamMeshes.forEach((bm, idx) => {
-        const mat = bm.material as THREE.MeshBasicMaterial;
-        mat.opacity = 0.095 + Math.sin(elapsed * 0.55 + idx * 0.9) * 0.024;
+        ch.rotation.z = Math.sin(elapsed * 0.45 + idx) * 0.011;
       });
     },
   };
+
+  return soloChurchInstance;
 }

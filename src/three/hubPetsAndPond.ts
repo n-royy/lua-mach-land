@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import saintJosephImgUrl from '../assets/images/statue_saint_joseph_1795769738625.jpg';
 import type { ProceduralTexturePack } from './proceduralTextures';
 
 import { buildCarvedStoneBench, type HubStoneSeat } from './laVangShrine';
 
 export interface AnimatedSubScene {
   group: THREE.Group;
-  update: (elapsed: number, delta: number) => void;
+  update: (elapsed: number, delta: number, nightFactor?: number) => void;
 }
 
 export interface PondConfig {
@@ -13,20 +14,6 @@ export interface PondConfig {
   centerZ: number;
   waterRadius: number;
   collisionRadius: number;
-}
-
-export interface PetInteractionResult {
-  petId: string;
-  species: 'dog' | 'cat';
-  name: string;
-  reactionVi: string;
-}
-
-export interface InteractivePetsHandle {
-  group: THREE.Group;
-  clickablePets: THREE.Mesh[];
-  interactWithPet: (petId: string, playerPos: THREE.Vector3) => PetInteractionResult | null;
-  update: (elapsed: number, delta: number, playerPos: THREE.Vector3) => void;
 }
 
 export interface GardenStoneBenchesHandle {
@@ -94,30 +81,22 @@ export function buildKoiPondAndRockery(
   group.position.set(centerX, 0, centerZ);
 
   // --- Shared Materials ---
-  const wetStoneMat = new THREE.MeshStandardMaterial({
+  const wetStoneMat = new THREE.MeshPhysicalMaterial({
     color: 0x4b4a48,
     map: textures.stoneAlbedo,
     bumpMap: textures.stoneBump,
-    bumpScale: 0.04,
-    roughness: 0.62,
+    bumpScale: 0.045,
+    roughness: 0.54,
     metalness: 0.08,
-  });
-  const darkRockMat = new THREE.MeshStandardMaterial({
-    color: 0x363a3e,
-    roughness: 0.78,
-    metalness: 0.05,
-    flatShading: true,
-  });
-  const mossyRockMat = new THREE.MeshStandardMaterial({
-    color: 0x354d38,
-    roughness: 0.88,
-    metalness: 0.02,
-    flatShading: true,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.28,
   });
   const cedarMat = new THREE.MeshStandardMaterial({
     color: 0x6f472c,
     map: textures.woodAlbedo,
-    roughness: 0.64,
+    bumpMap: textures.woodBump,
+    bumpScale: 0.02,
+    roughness: 0.62,
     metalness: 0.05,
   });
   const bedSandMat = new THREE.MeshStandardMaterial({
@@ -175,7 +154,62 @@ export function buildKoiPondAndRockery(
   pebbleInst.computeBoundingSphere();
   group.add(pebbleInst);
 
-  // Subtle warm underwater illumination glow so Koi fish shine clearly at twilight (skip extra light on mobile)
+  // Animated Underwater Caustics Light-Net projected across the pond bed & pebbles
+  const causticsMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uNightFactor: { value: 0.5 },
+    },
+    vertexShader: `
+      varying vec2 vPos;
+      void main() {
+        vPos = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uNightFactor;
+      varying vec2 vPos;
+
+      float causticPattern(vec2 p, float t) {
+        vec2 i = p;
+        float c = 0.0;
+        float inten = 0.045;
+        for (int n = 0; n < 3; n++) {
+          float fn = float(n) + 1.0;
+          i = p + vec2(
+            cos(t * 0.65 * fn - i.x * 1.4) + sin(t * 0.52 + i.y * 1.3),
+            sin(t * 0.58 * fn - i.y * 1.35) + cos(t * 0.48 + i.x * 1.25)
+          );
+          c += 1.0 / max(0.18, length(vec2(p.x / (sin(i.x + t) / inten), p.y / (cos(i.y + t) / inten))));
+        }
+        c /= 3.0;
+        return clamp(pow(c * 0.14, 1.8), 0.0, 1.0);
+      }
+
+      void main() {
+        float r = length(vPos);
+        float edgeFade = smoothstep(4.75, 3.85, r) * smoothstep(1.15, 1.8, r);
+        float caust = causticPattern(vPos * 0.72, uTime * 0.85);
+        vec3 dayCol = vec3(0.45, 0.94, 0.96);
+        vec3 nightCol = vec3(0.28, 0.78, 0.76);
+        vec3 col = mix(dayCol, nightCol, uNightFactor);
+        float alpha = caust * edgeFade * mix(0.42, 0.28, uNightFactor);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const causticsMesh = new THREE.Mesh(new THREE.CircleGeometry(waterRadius, 40), causticsMat);
+  causticsMesh.rotation.x = -Math.PI / 2;
+  causticsMesh.position.y = -0.44;
+  causticsMesh.renderOrder = 2;
+  group.add(causticsMesh);
+
+  // Subtle warm underwater illumination glow so Koi fish shine clearly at twilight/night
   let underwaterLight: THREE.PointLight | null = null;
   if (!isMobile) {
     underwaterLight = new THREE.PointLight(0x5eead4, 4.4, 12.5, 1.5);
@@ -183,9 +217,9 @@ export function buildKoiPondAndRockery(
     group.add(underwaterLight);
   }
 
-  const rockeryWarmLight = new THREE.PointLight(0xffcb74, isMobile ? 5.6 : 4.8, 12.0, 1.55);
-  rockeryWarmLight.position.set(0.3, 1.95, 0.3);
-  group.add(rockeryWarmLight);
+  const statueWarmLight = new THREE.PointLight(0xffd78a, isMobile ? 6.2 : 5.4, 14.5, 1.45);
+  statueWarmLight.position.set(0, 3.15, 1.45);
+  group.add(statueWarmLight);
 
   // --- 2. Natural Stone Pond Coping Rim + Decorative Boulders + Garden Stone Lanterns ---
   const stoneCoping = new THREE.Mesh(
@@ -317,175 +351,355 @@ export function buildKoiPondAndRockery(
   buildStoneLantern(waterRadius + 0.35, 1.35);
   buildStoneLantern(0, -waterRadius - 0.55);
 
-  // --- 3. Sculpted Hòn Non Bộ (Multi-Peak Karst Rockery + Miniature Bonsai + Pagoda + Waterfall) ---
-  const rockery = new THREE.Group();
-  rockery.position.set(0, 0, -0.55);
+  // --- 3. Sculpted Marble Island Fountain & Sanctuary Monument of Saint Joseph (Tượng Thánh Giuse) ---
+  const monument = new THREE.Group();
+  monument.position.set(0, 0, -0.25);
 
-  // Submerged foundation island
-  const baseIsland = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.75, 2.25, 0.72, 11),
-    darkRockMat
+  const creamMarbleMat = new THREE.MeshStandardMaterial({
+    color: 0xf1e8da,
+    map: textures.stoneAlbedo,
+    bumpMap: textures.stoneBump,
+    bumpScale: 0.016,
+    roughness: 0.34,
+    metalness: 0.06,
+  });
+  const warmSandstoneMat = new THREE.MeshStandardMaterial({
+    color: 0xd8cab6,
+    map: textures.stoneAlbedo,
+    roughness: 0.56,
+    metalness: 0.05,
+  });
+  const brushedGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xf7cf74,
+    emissive: 0xc87d1a,
+    emissiveIntensity: 0.42,
+    roughness: 0.22,
+    metalness: 0.9,
+  });
+  const bronzeSpoutMat = new THREE.MeshStandardMaterial({
+    color: 0x7c5b34,
+    roughness: 0.32,
+    metalness: 0.84,
+  });
+
+  // Submerged & rising circular stepped marble island pedestal grounded cleanly into the pond floor
+  const submergedBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.58, 1.92, 0.66, isMobile ? 16 : 28),
+    warmSandstoneMat
   );
-  baseIsland.position.y = -0.18;
-  rockery.add(baseIsland);
+  submergedBase.position.y = -0.22;
+  monument.add(submergedBase);
 
-  // Craggy karst peaks (primary, secondary left, tertiary right, low foreground stones)
-  const peakSpecs = [
-    { x: -0.12, y: 1.48, z: -0.25, rx: 1.05, ry: 2.35, rz: 0.92, mossy: false },
-    { x: -0.88, y: 0.96, z: 0.15, rx: 0.78, ry: 1.55, rz: 0.74, mossy: true },
-    { x: 0.94, y: 0.78, z: -0.05, rx: 0.74, ry: 1.25, rz: 0.68, mossy: false },
-    { x: 0.25, y: 0.56, z: 0.76, rx: 0.68, ry: 0.78, rz: 0.58, mossy: true },
-    { x: -0.52, y: 0.42, z: 0.85, rx: 0.54, ry: 0.58, rz: 0.52, mossy: false },
-    { x: 0.58, y: 1.08, z: -0.42, rx: 0.62, ry: 1.48, rz: 0.55, mossy: true },
-    { x: -0.15, y: 2.48, z: -0.32, rx: 0.48, ry: 0.95, rz: 0.42, mossy: false },
+  const lotusBasinTier = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.42, 1.54, 0.24, isMobile ? 16 : 28),
+    creamMarbleMat
+  );
+  lotusBasinTier.position.y = 0.2;
+  lotusBasinTier.castShadow = !isMobile;
+  lotusBasinTier.receiveShadow = true;
+  monument.add(lotusBasinTier);
+
+  const basinRimRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.42, 0.065, 8, isMobile ? 20 : 36),
+    brushedGoldMat
+  );
+  basinRimRing.rotation.x = Math.PI / 2;
+  basinRimRing.position.y = 0.33;
+  monument.add(basinRimRing);
+
+  // Octagonal carved marble column pedestal supporting Saint Joseph
+  const pedShaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.04, 1.18, 0.88, 8),
+    creamMarbleMat
+  );
+  pedShaft.position.y = 0.76;
+  pedShaft.rotation.y = Math.PI / 8;
+  pedShaft.castShadow = !isMobile;
+  pedShaft.receiveShadow = true;
+  monument.add(pedShaft);
+
+  const pedCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.18, 1.06, 0.16, 8),
+    creamMarbleMat
+  );
+  pedCap.position.y = 1.24;
+  pedCap.rotation.y = Math.PI / 8;
+  monument.add(pedCap);
+
+  const pedGoldMolding = new THREE.Mesh(
+    new THREE.TorusGeometry(1.14, 0.042, 8, 8),
+    brushedGoldMat
+  );
+  pedGoldMolding.rotation.x = Math.PI / 2;
+  pedGoldMolding.rotation.z = Math.PI / 8;
+  pedGoldMolding.position.y = 1.32;
+  monument.add(pedGoldMolding);
+
+  // Engraved gilded marble nameplate: "THÁNH GIUSE"
+  const plaqueCanvas = document.createElement('canvas');
+  plaqueCanvas.width = 512;
+  plaqueCanvas.height = 128;
+  const pCtx = plaqueCanvas.getContext('2d')!;
+  pCtx.fillStyle = '#241a12';
+  pCtx.fillRect(0, 0, 512, 128);
+  pCtx.strokeStyle = '#F5C451';
+  pCtx.lineWidth = 8;
+  pCtx.strokeRect(8, 8, 496, 112);
+  pCtx.fillStyle = '#FFF6D8';
+  pCtx.font = '700 50px "Be Vietnam Pro", serif';
+  pCtx.textAlign = 'center';
+  pCtx.textBaseline = 'middle';
+  pCtx.fillText('THÁNH GIUSE', 256, 66);
+  const plaqueTex = new THREE.CanvasTexture(plaqueCanvas);
+  plaqueTex.colorSpace = THREE.SRGBColorSpace;
+  plaqueTex.anisotropy = 4;
+
+  const plaqueMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.06, 0.27),
+    new THREE.MeshStandardMaterial({
+      map: plaqueTex,
+      emissiveMap: plaqueTex,
+      emissive: new THREE.Color(0xffe7aa),
+      emissiveIntensity: 0.35,
+      roughness: 0.32,
+      metalness: 0.4,
+    })
+  );
+  plaqueMesh.position.set(0, 0.78, 1.07);
+  monument.add(plaqueMesh);
+
+  // Classical 4-Column Marble Shrine Tabernacle Framing the Statue of Saint Joseph
+  const shrineY = 1.32;
+  const artW = 1.62;
+  const artH = 2.16; // exact 3:4 aspect ratio matching the high-res Saint Joseph statue artwork
+  const artCenterY = shrineY + artH * 0.5 + 0.14;
+
+  // Solid architectural carved stone sanctuary niche backing (360° finished from back & sides)
+  const shrineBack = new THREE.Mesh(
+    new THREE.BoxGeometry(artW + 0.26, artH + 0.24, 0.32),
+    creamMarbleMat
+  );
+  shrineBack.position.set(0, artCenterY, -0.18);
+  shrineBack.castShadow = !isMobile;
+  shrineBack.receiveShadow = true;
+  monument.add(shrineBack);
+
+  // Ornate gilded rear cross relief on the back face so orbiting behind the pond looks reverent & sculpted
+  const rearCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.32, 0.05), brushedGoldMat);
+  rearCrossV.position.set(0, artCenterY + 0.08, -0.35);
+  monument.add(rearCrossV);
+  const rearCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.11, 0.05), brushedGoldMat);
+  rearCrossH.position.set(0, artCenterY + 0.36, -0.35);
+  monument.add(rearCrossH);
+
+  // 4 Fluted Marble Shrine Colonnettes with Gilded Capitals
+  const colOffs: [number, number][] = [
+    [-0.94, 0.16],
+    [0.94, 0.16],
+    [-0.94, -0.44],
+    [0.94, -0.44],
   ];
-  peakSpecs.forEach((pk, idx) => {
-    const mesh = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.0, 1),
-      pk.mossy ? mossyRockMat : darkRockMat
+  const colShaftGeo = new THREE.CylinderGeometry(0.075, 0.09, artH + 0.28, isMobile ? 8 : 14);
+  const colCapGeo = new THREE.BoxGeometry(0.24, 0.13, 0.24);
+  colOffs.forEach(([cx, cz]) => {
+    const shaft = new THREE.Mesh(colShaftGeo, creamMarbleMat);
+    shaft.position.set(cx, artCenterY, cz);
+    shaft.castShadow = !isMobile;
+    monument.add(shaft);
+    const cap = new THREE.Mesh(colCapGeo, brushedGoldMat);
+    cap.position.set(cx, shrineY + artH + 0.32, cz);
+    monument.add(cap);
+  });
+
+  // Sculpted Gilded Inner Frame Surrounding Saint Joseph
+  const frameBarThick = 0.06;
+  const topFrameBar = new THREE.Mesh(
+    new THREE.BoxGeometry(artW + frameBarThick * 2, frameBarThick, 0.07),
+    brushedGoldMat
+  );
+  topFrameBar.position.set(0, artCenterY + artH * 0.5 + frameBarThick * 0.5, 0.0);
+  monument.add(topFrameBar);
+  const botFrameBar = new THREE.Mesh(
+    new THREE.BoxGeometry(artW + frameBarThick * 2, frameBarThick, 0.07),
+    brushedGoldMat
+  );
+  botFrameBar.position.set(0, artCenterY - artH * 0.5 - frameBarThick * 0.5, 0.0);
+  monument.add(botFrameBar);
+  for (const side of [-1, 1]) {
+    const sideFrameBar = new THREE.Mesh(
+      new THREE.BoxGeometry(frameBarThick, artH + frameBarThick * 2, 0.07),
+      brushedGoldMat
     );
-    mesh.position.set(pk.x, pk.y, pk.z);
-    mesh.scale.set(pk.rx, pk.ry, pk.rz);
-    mesh.rotation.set(idx * 0.25, idx * 0.85, idx * 0.15);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    rockery.add(mesh);
-  });
-
-  // Mossy cushions perched across the rock ledges
-  const mossPads = [
-    { x: -0.75, y: 1.65, z: 0.18, s: 0.42 },
-    { x: 0.86, y: 1.32, z: 0.02, s: 0.38 },
-    { x: 0.18, y: 0.95, z: 0.82, s: 0.34 },
-    { x: -0.18, y: 2.28, z: -0.1, s: 0.28 },
-  ];
-  mossPads.forEach((m) => {
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(m.s, 10, 8), mossyRockMat);
-    pad.scale.set(1.25, 0.35, 1.05);
-    pad.position.set(m.x, m.y, m.z);
-    rockery.add(pad);
-  });
-
-  // Miniature sculpted Bonsai Pine Trees perched on the Hòn Non Bộ ledges
-  const bonsaiTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3121, roughness: 0.88 });
-  const bonsaiLeafMat = new THREE.MeshStandardMaterial({
-    color: 0x26593d,
-    roughness: 0.82,
-    flatShading: true,
-  });
-  const addBonsai = (x: number, y: number, z: number, scale: number, lean: number) => {
-    const bg = new THREE.Group();
-    bg.position.set(x, y, z);
-    bg.scale.setScalar(scale);
-
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(lean * 0.24, 0.36, 0.08),
-      new THREE.Vector3(lean * 0.56, 0.62, 0.14),
-    ]);
-    bg.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.055, 6, false), bonsaiTrunkMat));
-
-    const pads = [
-      { p: [lean * 0.26, 0.42, 0.05], r: 0.3 },
-      { p: [lean * 0.56, 0.68, 0.14], r: 0.36 },
-      { p: [lean * 0.12, 0.64, -0.12], r: 0.24 },
-    ];
-    pads.forEach((pd) => {
-      const f = new THREE.Mesh(new THREE.DodecahedronGeometry(pd.r, 1), bonsaiLeafMat);
-      f.scale.set(1.35, 0.44, 1.15);
-      f.position.set(pd.p[0], pd.p[1], pd.p[2]);
-      bg.add(f);
-    });
-    rockery.add(bg);
-  };
-  addBonsai(-0.92, 1.62, 0.18, 0.95, -1);
-  addBonsai(-0.08, 2.75, -0.28, 0.78, 0.85);
-  addBonsai(0.95, 1.28, -0.05, 0.72, 1);
-
-  // Miniature Glowing Ceramic Pagoda / Pavilion resting on the right ledge of the Hòn Non Bộ
-  const pagoda = new THREE.Group();
-  pagoda.position.set(0.76, 1.36, 0.18);
-  const pFloor = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.31, 0.08, 6),
-    new THREE.MeshStandardMaterial({ color: 0x7c5a46, roughness: 0.65 })
-  );
-  pagoda.add(pFloor);
-  const pCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.15, 0.15, 0.26, 6),
-    new THREE.MeshBasicMaterial({ color: 0xffe4a0 })
-  );
-  pCore.position.y = 0.17;
-  pagoda.add(pCore);
-  const pRoof1 = new THREE.Mesh(
-    new THREE.ConeGeometry(0.38, 0.18, 6),
-    new THREE.MeshStandardMaterial({ color: 0x7c2d23, roughness: 0.52 })
-  );
-  pRoof1.position.y = 0.36;
-  pagoda.add(pRoof1);
-  const pRoof2 = new THREE.Mesh(
-    new THREE.ConeGeometry(0.24, 0.15, 6),
-    new THREE.MeshStandardMaterial({ color: 0x8b3528, roughness: 0.5 })
-  );
-  pRoof2.position.y = 0.52;
-  pagoda.add(pRoof2);
-  rockery.add(pagoda);
-
-  // Cascading Waterfall Stream pouring down the front cleft of the Hòn Non Bộ into the pond
-  const waterfallMat = new THREE.MeshStandardMaterial({
-    color: 0xdff8ff,
-    emissive: 0x5eead4,
-    emissiveIntensity: 0.35,
-    transparent: true,
-    opacity: 0.72,
-    roughness: 0.12,
-  });
-  const wfCurveMain = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.08, 2.02, 0.25),
-    new THREE.Vector3(0.02, 1.48, 0.56),
-    new THREE.Vector3(0.06, 0.92, 0.86),
-    new THREE.Vector3(0.08, 0.04, 1.24),
-  ]);
-  const wfMeshMain = new THREE.Mesh(
-    new THREE.TubeGeometry(wfCurveMain, 18, 0.12, 8, false),
-    waterfallMat
-  );
-  rockery.add(wfMeshMain);
-
-  const wfCurveSide = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.34, 1.42, 0.42),
-    new THREE.Vector3(-0.36, 0.86, 0.78),
-    new THREE.Vector3(-0.38, 0.04, 1.18),
-  ]);
-  rockery.add(
-    new THREE.Mesh(new THREE.TubeGeometry(wfCurveSide, 14, 0.075, 8, false), waterfallMat)
-  );
-
-  // Animated cascading water foam droplets & splash froth at waterfall base
-  const waterfallDrops: WaterfallDrop[] = [];
-  const dropGeo = new THREE.SphereGeometry(0.06, 7, 7);
-  const dropMat = new THREE.MeshBasicMaterial({
-    color: 0xe6fbff,
-    transparent: true,
-    opacity: 0.82,
-  });
-  const dropCount = isMobile ? 10 : 18;
-  for (let i = 0; i < dropCount; i++) {
-    const isSide = i % 3 === 0;
-    const m = new THREE.Mesh(dropGeo, dropMat);
-    rockery.add(m);
-    waterfallDrops.push({
-      mesh: m,
-      phase: (i / dropCount) * 1.0,
-      speed: 0.85 + (i % 4) * 0.14,
-      startX: isSide ? -0.34 : -0.05 + ((i % 3) - 1) * 0.06,
-      startY: isSide ? 1.4 : 1.98,
-      startZ: isSide ? 0.45 : 0.28,
-      endX: isSide ? -0.38 : 0.08 + ((i % 3) - 1) * 0.08,
-      endZ: isSide ? 1.22 : 1.28,
-    });
+    sideFrameBar.position.set(side * (artW * 0.5 + frameBarThick * 0.5), artCenterY, 0.0);
+    monument.add(sideFrameBar);
   }
 
-  group.add(rockery);
+  // High-Resolution Sculpted Statue Texture of Saint Joseph Holding White Lilies
+  const josephTex = new THREE.TextureLoader().load(saintJosephImgUrl);
+  josephTex.colorSpace = THREE.SRGBColorSpace;
+  josephTex.minFilter = THREE.LinearMipmapLinearFilter;
+  josephTex.generateMipmaps = true;
+  josephTex.anisotropy = 4;
+
+  const josephMat = new THREE.MeshStandardMaterial({
+    map: josephTex,
+    emissiveMap: josephTex,
+    emissive: new THREE.Color(0xfff4dd),
+    emissiveIntensity: 0.62,
+    roughness: 0.32,
+    metalness: 0.04,
+  });
+  const josephArtwork = new THREE.Mesh(new THREE.PlaneGeometry(artW, artH), josephMat);
+  josephArtwork.position.set(0, artCenterY, 0.01);
+  monument.add(josephArtwork);
+
+  // Classical Marble Cornice, Curved Cupola Dome & Radiant Golden Cross Finial Crowning the Shrine
+  const roofY = shrineY + artH + 0.44;
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.2, 1.05), creamMarbleMat);
+  cornice.position.set(0, roofY, -0.14);
+  cornice.castShadow = !isMobile;
+  monument.add(cornice);
+
+  const cupolaDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.95, isMobile ? 12 : 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    creamMarbleMat
+  );
+  cupolaDome.scale.set(1.12, 0.72, 0.58);
+  cupolaDome.position.set(0, roofY + 0.08, -0.14);
+  monument.add(cupolaDome);
+
+  const cupolaBand = new THREE.Mesh(
+    new THREE.BoxGeometry(2.42, 0.06, 1.1),
+    brushedGoldMat
+  );
+  cupolaBand.position.set(0, roofY + 0.08, -0.14);
+  monument.add(cupolaBand);
+
+  const topOrb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), brushedGoldMat);
+  topOrb.position.set(0, roofY + 0.82, -0.14);
+  monument.add(topOrb);
+
+  const topCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.76, 0.085), brushedGoldMat);
+  topCrossV.position.set(0, roofY + 1.24, -0.14);
+  monument.add(topCrossV);
+
+  const topCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.085, 0.085), brushedGoldMat);
+  topCrossH.position.set(0, roofY + 1.38, -0.14);
+  monument.add(topCrossH);
+
+  // Soft Radiant Golden Halo Behind Saint Joseph
+  const josephHaloMat = new THREE.SpriteMaterial({
+    map: textures.glowSprite,
+    color: 0xffdf85,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const josephHalo = new THREE.Sprite(josephHaloMat);
+  josephHalo.position.set(0, artCenterY + 0.35, -0.36);
+  josephHalo.scale.set(4.8, 5.2, 1);
+  monument.add(josephHalo);
+
+  // Twin Marble Urns with White Lilies (Hoa Huệ Trắng — Biểu Tượng Thánh Giuse) & Votive Candles
+  const lilyStemMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.78 });
+  const lilyPetalMat = new THREE.MeshStandardMaterial({
+    color: 0xfffef8,
+    emissive: 0xfff3d4,
+    emissiveIntensity: 0.25,
+    roughness: 0.32,
+  });
+  const votiveFlames: THREE.Mesh[] = [];
+  const votiveFlameMat = new THREE.MeshBasicMaterial({ color: 0xffe084 });
+  const votiveWaxMat = new THREE.MeshStandardMaterial({ color: 0xfff8ea, roughness: 0.5 });
+
+  for (const side of [-1, 1]) {
+    const ux = side * 1.06;
+    const uz = 0.56;
+    const urn = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.11, 0.32, 10), creamMarbleMat);
+    urn.position.set(ux, 0.48, uz);
+    monument.add(urn);
+    for (let f = 0; f < 4; f++) {
+      const fa = (f / 4) * Math.PI * 2 + 0.3;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.36, 5), lilyStemMat);
+      stem.position.set(ux + Math.cos(fa) * 0.055, 0.76, uz + Math.sin(fa) * 0.055);
+      monument.add(stem);
+      const lily = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.14, 6), lilyPetalMat);
+      lily.rotation.x = Math.PI;
+      lily.position.set(ux + Math.cos(fa) * 0.075, 0.96, uz + Math.sin(fa) * 0.075);
+      monument.add(lily);
+    }
+
+    // Flickering votive candles flanking the pedestal
+    const cx = side * 0.64;
+    const cz = 0.78;
+    const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.22, 8), votiveWaxMat);
+    candle.position.set(cx, 1.43, cz);
+    monument.add(candle);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.09, 6), votiveFlameMat);
+    flame.position.set(cx, 1.58, cz);
+    monument.add(flame);
+    votiveFlames.push(flame);
+  }
+
+  // 4 Graceful Arching Fountain Streams Pouring Around the Marble Pedestal into the Koi Pond
+  const fountainWaterMat = new THREE.MeshStandardMaterial({
+    color: 0xdff8ff,
+    emissive: 0x5eead4,
+    emissiveIntensity: 0.28,
+    transparent: true,
+    opacity: 0.66,
+    roughness: 0.1,
+  });
+  const waterfallDrops: WaterfallDrop[] = [];
+  const dropGeo = new THREE.SphereGeometry(0.048, 6, 6);
+  const dropMat = new THREE.MeshBasicMaterial({
+    color: 0xeafcff,
+    transparent: true,
+    opacity: 0.78,
+  });
+
+  const spoutAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+  const dropsPerSpout = isMobile ? 3 : 4;
+  spoutAngles.forEach((ang, sIdx) => {
+    const dirX = Math.cos(ang);
+    const dirZ = Math.sin(ang);
+    const sx = dirX * 1.28;
+    const sz = dirZ * 1.28;
+    const ex = dirX * 1.98;
+    const ez = dirZ * 1.98;
+
+    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.045, 0.24, 6), bronzeSpoutMat);
+    spout.position.set(sx, 0.42, sz);
+    spout.rotation.z = -dirX * (Math.PI / 2.2);
+    spout.rotation.x = dirZ * (Math.PI / 2.2);
+    monument.add(spout);
+
+    const jetCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx, 0.42, sz),
+      new THREE.Vector3(dirX * 1.62, 0.56, dirZ * 1.62),
+      new THREE.Vector3(dirX * 1.84, 0.32, dirZ * 1.84),
+      new THREE.Vector3(ex, 0.04, ez),
+    ]);
+    monument.add(new THREE.Mesh(new THREE.TubeGeometry(jetCurve, 12, 0.032, 6, false), fountainWaterMat));
+
+    for (let k = 0; k < dropsPerSpout; k++) {
+      const m = new THREE.Mesh(dropGeo, dropMat);
+      monument.add(m);
+      waterfallDrops.push({
+        mesh: m,
+        phase: (k / dropsPerSpout) + sIdx * 0.19,
+        speed: 1.05 + (k % 2) * 0.16,
+        startX: sx,
+        startY: 0.44,
+        startZ: sz,
+        endX: ex,
+        endZ: ez,
+      });
+    }
+  });
+
+  group.add(monument);
 
   // --- 4. Swimming 3D Koi Fish Underneath the Water (14 articulated colorful fish) ---
   const koiColors: { body: number; spot: number; fin: number }[] = [
@@ -586,34 +800,116 @@ export function buildKoiPondAndRockery(
     });
   }
 
-  // --- 5. Crystal-Clear Translucent Water Surface + Floating Lotus & Ripple Rings ---
-  const waterMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1e5c6b,
-    emissive: 0x0b2a35,
-    emissiveIntensity: 0.22,
-    roughness: 0.08,
-    metalness: 0.12,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+  // --- 5. Real-Time GLSL Animated Fresnel Water Surface + Floating Lotus & Ripple Rings ---
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uNightFactor: { value: 0.5 },
+      uRadius: { value: waterRadius },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vWorldPos;
+      varying vec2 vLocalPos;
+      void main() {
+        vLocalPos = position.xy;
+        vec3 pos = position;
+        float wave = sin(pos.x * 2.4 + uTime * 1.8) * 0.008
+                   + cos(pos.y * 2.6 - uTime * 1.55) * 0.008;
+        pos.z += wave;
+        vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+        vWorldPos = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uNightFactor;
+      uniform float uRadius;
+      varying vec3 vWorldPos;
+      varying vec2 vLocalPos;
+
+      float waveHeight(vec2 p, float t) {
+        float h = 0.0;
+        // Organic cross-breeze micro ripples
+        h += sin(p.x * 3.8 + t * 2.1 + sin(p.y * 1.9)) * 0.25;
+        h += cos(p.y * 4.2 - t * 1.85 + cos(p.x * 2.2)) * 0.22;
+        h += sin((p.x + p.y) * 5.6 + t * 2.7) * 0.14;
+        // Concentric fountain splash waves from the 4 spouts around Saint Joseph's pedestal
+        float d1 = length(p - vec2(1.4, -1.15));
+        float d2 = length(p - vec2(-1.4, -1.15));
+        float d3 = length(p - vec2(1.4, 1.65));
+        float d4 = length(p - vec2(-1.4, 1.65));
+        h += sin(d1 * 12.5 - t * 5.4) * exp(-d1 * 0.85) * 0.42;
+        h += sin(d2 * 12.5 - t * 5.2) * exp(-d2 * 0.85) * 0.42;
+        h += sin(d3 * 12.5 - t * 5.0) * exp(-d3 * 0.85) * 0.42;
+        h += sin(d4 * 12.5 - t * 5.6) * exp(-d4 * 0.85) * 0.42;
+        return h;
+      }
+
+      void main() {
+        float eps = 0.06;
+        float hC = waveHeight(vLocalPos, uTime);
+        float hX = waveHeight(vLocalPos + vec2(eps, 0.0), uTime);
+        float hY = waveHeight(vLocalPos + vec2(0.0, eps), uTime);
+        vec3 N = normalize(vec3((hC - hX) * 0.48, 1.0, (hY - hC) * 0.48));
+
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float NdotV = clamp(dot(N, V), 0.0, 1.0);
+        float fresnel = pow(1.0 - NdotV, 3.2);
+
+        // Day vs Night deep water & sky reflection palette
+        vec3 deepWaterDay = vec3(0.06, 0.34, 0.42);
+        vec3 deepWaterNight = vec3(0.03, 0.14, 0.20);
+        vec3 skyRefDay = vec3(0.58, 0.84, 0.98);
+        vec3 skyRefNight = vec3(0.22, 0.32, 0.54);
+
+        vec3 baseWater = mix(deepWaterDay, deepWaterNight, uNightFactor);
+        vec3 skyReflect = mix(skyRefDay, skyRefNight, uNightFactor);
+        vec3 color = mix(baseWater, skyReflect, clamp(fresnel * 0.95 + 0.14, 0.0, 0.92));
+
+        // Sparkling sun/moon & warm lantern specular highlights on wave crests
+        vec3 lightDir = normalize(mix(vec3(0.42, 0.85, 0.3), vec3(0.25, 0.72, -0.45), uNightFactor));
+        vec3 H = normalize(lightDir + V);
+        float spec = pow(max(dot(N, H), 0.0), 86.0);
+        vec3 specCol = mix(vec3(1.0, 0.97, 0.86), vec3(1.0, 0.86, 0.56), uNightFactor);
+        color += specCol * spec * mix(0.95, 0.75, uNightFactor);
+
+        // Warm golden lantern bounce near Saint Joseph monument center
+        float distCenter = length(vLocalPos);
+        float lampGlow = exp(-distCenter * 0.48) * (0.18 + uNightFactor * 0.35);
+        color += vec3(1.0, 0.76, 0.36) * lampGlow * (0.65 + 0.35 * hC);
+
+        // Delicate aerated water foam around center marble pedestal & outer stone coping
+        float innerFoam = smoothstep(1.62, 1.36, distCenter) * smoothstep(1.05, 1.34, distCenter);
+        float outerFoam = smoothstep(uRadius - 0.32, uRadius - 0.02, distCenter);
+        float foamWave = 0.65 + 0.35 * sin(distCenter * 18.0 - uTime * 3.0);
+        float foam = clamp((innerFoam * 0.62 + outerFoam * 0.38) * foamWave, 0.0, 0.72);
+        color = mix(color, vec3(0.92, 0.98, 1.0), foam * 0.65);
+
+        // Crystal-clear looking straight down into Koi fish, reflective at grazing angles
+        float alpha = clamp(0.32 + fresnel * 0.52 + spec * 0.25 + foam * 0.35, 0.3, 0.86);
+        gl_FragColor = vec4(color, alpha);
+      }
+    `,
     transparent: true,
-    opacity: 0.44,
     depthWrite: false,
   });
-  const waterSurface = new THREE.Mesh(new THREE.CircleGeometry(waterRadius, 48), waterMat);
+  const waterSurface = new THREE.Mesh(new THREE.CircleGeometry(waterRadius, isMobile ? 48 : 64), waterMat);
   waterSurface.rotation.x = -Math.PI / 2;
   waterSurface.position.y = 0.03;
   waterSurface.renderOrder = 4;
   group.add(waterSurface);
 
-  // Expanding surface ripples (waterfall splash + gentle fish rings)
+  // Expanding surface ripples (4 fountain splashes + gentle fish rings)
   const ripples: RippleRingHandle[] = [];
   const rippleGeo = new THREE.RingGeometry(0.18, 0.23, 28);
   const rippleOrigins = [
-    { x: 0.08, z: 0.7, maxScale: 4.8, speed: 0.48 },
-    { x: 0.08, z: 0.7, maxScale: 4.8, speed: 0.48 },
-    { x: -0.38, z: 0.65, maxScale: 3.2, speed: 0.54 },
-    { x: 2.2, z: 1.8, maxScale: 2.6, speed: 0.32 },
-    { x: -2.4, z: 1.5, maxScale: 2.5, speed: 0.35 },
+    { x: 1.4, z: 1.15, maxScale: 3.4, speed: 0.52 },
+    { x: -1.4, z: 1.15, maxScale: 3.4, speed: 0.5 },
+    { x: 1.4, z: -1.65, maxScale: 3.2, speed: 0.48 },
+    { x: -1.4, z: -1.65, maxScale: 3.2, speed: 0.54 },
+    { x: 2.3, z: 1.9, maxScale: 2.6, speed: 0.34 },
   ];
   rippleOrigins.forEach((ro, idx) => {
     const mat = new THREE.MeshBasicMaterial({
@@ -707,8 +1003,14 @@ export function buildKoiPondAndRockery(
 
   return {
     group,
-    update: (elapsed: number) => {
-      // Animate Koi fish swimming organically around the Hòn Non Bộ
+    update: (elapsed: number, _delta: number, nightFactor = 1) => {
+      // Drive animated GLSL water ripples, Fresnel sky reflections & underwater caustics
+      waterMat.uniforms.uTime.value = elapsed;
+      waterMat.uniforms.uNightFactor.value = nightFactor;
+      causticsMat.uniforms.uTime.value = elapsed;
+      causticsMat.uniforms.uNightFactor.value = nightFactor;
+
+      // Animate Koi fish swimming organically around Saint Joseph's marble island pedestal
       for (let i = 0; i < koiHandles.length; i++) {
         const f = koiHandles[i];
         const t = elapsed * f.orbitSpeed * f.direction + f.phase;
@@ -730,18 +1032,17 @@ export function buildKoiPondAndRockery(
         f.tailPivot.rotation.y = -sway * 0.44;
       }
 
-      // Animate cascading waterfall droplets
+      // Animate 4 graceful fountain arcs pouring around Saint Joseph's pedestal
       for (let i = 0; i < waterfallDrops.length; i++) {
         const d = waterfallDrops[i];
         const p = (elapsed * d.speed + d.phase) % 1.0;
-        const archZ = THREE.MathUtils.lerp(d.startZ, d.endZ, p);
-        const dropY = d.startY * (1 - p * p) + 0.06;
+        const parabolicY = d.startY * (1 - p) + 0.04 * p + Math.sin(p * Math.PI) * 0.24;
         d.mesh.position.set(
           THREE.MathUtils.lerp(d.startX, d.endX, p),
-          dropY,
-          archZ
+          parabolicY,
+          THREE.MathUtils.lerp(d.startZ, d.endZ, p)
         );
-        d.mesh.scale.setScalar(0.65 + p * 0.6);
+        d.mesh.scale.setScalar(0.65 + p * 0.55);
       }
 
       // Animate expanding water ripple rings
@@ -759,10 +1060,21 @@ export function buildKoiPondAndRockery(
         l.node.rotation.z = Math.sin(elapsed * 0.9 + l.phase) * 0.04;
       }
 
-      // Subtle underwater shimmer
-      if (underwaterLight) {
-        underwaterLight.intensity = 4.1 + Math.sin(elapsed * 2.1) * 0.5;
+      // Gentle flickering votive flames & day/night-responsive golden sanctuary halo
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 1.65);
+      for (let i = 0; i < votiveFlames.length; i++) {
+        votiveFlames[i].scale.y = 0.88 + Math.sin(elapsed * 7.5 + i * 2.1) * 0.16;
       }
+      const nightGlow = 0.28 + nightFactor * 0.72;
+      josephHaloMat.opacity = (0.24 + nightFactor * 0.46) * (0.88 + pulse * 0.2);
+      josephMat.emissiveIntensity = 0.22 + nightFactor * 0.5;
+      statueWarmLight.intensity = (1.6 + nightFactor * 5.0) * (0.94 + pulse * 0.12);
+
+      // Subtle underwater shimmer (brighter at night, crisp turquoise in daytime)
+      if (underwaterLight) {
+        underwaterLight.intensity = (1.2 + nightFactor * 3.4) * (0.9 + Math.sin(elapsed * 2.1) * 0.1);
+      }
+      void nightGlow;
     },
   };
 }
@@ -1006,165 +1318,22 @@ function animatePetQuadruped(pet: PetRig, elapsed: number, phase: number, stride
   pet.tailPivot.rotation.z = Math.sin(elapsed * 11.5 + phase) * 0.42;
 }
 
-function createHeartSparkleTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 128, 128);
-
-  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 56);
-  grad.addColorStop(0, 'rgba(255, 190, 210, 0.92)');
-  grad.addColorStop(0.6, 'rgba(244, 114, 182, 0.4)');
-  grad.addColorStop(1, 'rgba(244, 114, 182, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
-
-  // Cute glossy heart glyph
-  ctx.fillStyle = '#FFE4EC';
-  ctx.beginPath();
-  ctx.moveTo(64, 96);
-  ctx.bezierCurveTo(22, 70, 22, 34, 46, 34);
-  ctx.bezierCurveTo(58, 34, 64, 44, 64, 48);
-  ctx.bezierCurveTo(64, 44, 70, 34, 82, 34);
-  ctx.bezierCurveTo(106, 34, 106, 70, 64, 96);
-  ctx.closePath();
-  ctx.fill();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-interface InteractivePetEntry {
-  id: string;
-  species: 'dog' | 'cat';
-  name: string;
-  reactions: string[];
-  rig: PetRig;
-  canFollow: boolean;
-  homePos: THREE.Vector3;
-  excitedTimer: number;
-  followTimer: number;
-  spinAngle: number;
-  reactionCursor: number;
-}
-
-interface HeartBurstParticle {
-  sprite: THREE.Sprite;
-  mat: THREE.SpriteMaterial;
-  active: boolean;
-  age: number;
-  maxAge: number;
-  velX: number;
-  velY: number;
-  velZ: number;
-}
-
 /**
- * Builds 8 lively, deeply interactive animated dogs & cats playing around the courtyard & La Vang lawn!
- * - Tap/click any dog or cat to pet them: dogs leap & spin 360° with wagging tails + follow you happily;
- *   cats purr, pounce-hop playfully, and burst rising floating hearts!
- * - Walking near them makes them turn their heads eagerly & wag tails faster.
- * - Walking near the bouncing orange toy ball kicks it playfully across the grass while Cún Mít & Mèo Mướp chase it!
+ * Builds 8 lively autonomous dogs & cats playing peacefully around the open courtyard
+ * meadows, Koi pond viewing deck, and La Vang lawn (zero interaction UI, zero road blocking).
  */
-export function buildCourtyardPets(isMobile = false): InteractivePetsHandle {
+export function buildCourtyardPets(): AnimatedSubScene {
   const group = new THREE.Group();
-  const clickablePets: THREE.Mesh[] = [];
-  const entries: InteractivePetEntry[] = [];
-  const hitGeo = new THREE.SphereGeometry(0.68, 8, 8);
-  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
-  const registerPet = (
-    id: string,
-    species: 'dog' | 'cat',
-    name: string,
-    reactions: string[],
-    rig: PetRig,
-    canFollow: boolean,
-    homeX: number,
-    homeZ: number
-  ) => {
-    const hit = new THREE.Mesh(hitGeo, hitMat);
-    hit.position.set(0, 0.42, 0);
-    hit.userData.petId = id;
-    rig.root.add(hit);
-    clickablePets.push(hit);
-    group.add(rig.root);
-    entries.push({
-      id,
-      species,
-      name,
-      reactions,
-      rig,
-      canFollow,
-      homePos: new THREE.Vector3(homeX, 0, homeZ),
-      excitedTimer: 0,
-      followTimer: 0,
-      spinAngle: 0,
-      reactionCursor: 0,
-    });
-  };
-
-  // 1. Pair A (Left-Front Meadow): Golden Puppy "Bông" & Ginger Kitty "Cam" chasing in a figure-8!
+  // 1. Pair A (Left-Front Open Meadow): Golden Puppy & Ginger Kitty chasing in a gentle figure-8
   const goldenPup = buildDogRig(0xd99b43, 0xf6e3be, 0xdc2626, 1.05);
   const gingerCat = buildCatRig(0xe07b39, 0xfff3e0, 0x38bdf8, 1.0);
-  registerPet(
-    'dog_bong',
-    'dog',
-    'Cún Bông',
-    [
-      'Cún Bông vui mừng nhảy cẫng lên, xoay vòng tròn và chạy theo bạn!',
-      'Cún Bông sủa gâu gâu thích thú và vẫy đuôi rối rít!',
-    ],
-    goldenPup,
-    true,
-    -4.5,
-    3.5
-  );
-  registerPet(
-    'cat_cam',
-    'cat',
-    'Mèo Cam',
-    [
-      'Mèo Cam kêu meo meo dễ thương rồi nhảy nhót quanh chân bạn!',
-      'Mèo Cam cọ má nũng nịu và rên gừ gừ cực chill!',
-    ],
-    gingerCat,
-    true,
-    -4.5,
-    3.5
-  );
+  group.add(goldenPup.root, gingerCat.root);
 
-  // 2. Pair B (Right-Front Lawn): Cream Corgi "Mít" & Tuxedo Kitty "Mướp" playing with an interactive soccer ball!
+  // 2. Pair B (Right-Front Open Meadow): Cream Corgi & Tuxedo Kitty playing with a bouncing orange ball
   const creamPup = buildDogRig(0xead6b0, 0xfffaf0, 0x10b981, 0.94);
   const tuxedoCat = buildCatRig(0x282930, 0xf8fafc, 0xf59e0b, 0.96);
-  registerPet(
-    'dog_mit',
-    'dog',
-    'Cún Mít',
-    [
-      'Cún Mít tung người đón bóng rồi chạy lon ton bên cạnh bạn!',
-      'Cún Mít lắc mông siêu đáng yêu và vẫy đuôi tít mù!',
-    ],
-    creamPup,
-    true,
-    4.6,
-    3.8
-  );
-  registerPet(
-    'cat_muop',
-    'cat',
-    'Mèo Mướp',
-    [
-      'Mèo Mướp vồ nhẹ quả bóng cam rồi nhảy bật lên cực phấn khích!',
-      'Mèo Mướp vươn vai dễ thương và ngoe nguẩy đuôi chào bạn!',
-    ],
-    tuxedoCat,
-    true,
-    4.6,
-    3.8
-  );
+  group.add(creamPup.root, tuxedoCat.root);
 
   const playBall = new THREE.Mesh(
     new THREE.SphereGeometry(0.16, 14, 12),
@@ -1176,405 +1345,102 @@ export function buildCourtyardPets(isMobile = false): InteractivePetsHandle {
     })
   );
   group.add(playBall);
-  const ballPos = new THREE.Vector3(4.6, 0.16, 3.8);
-  const ballVel = new THREE.Vector3(0, 0, 0);
-  let ballKickedTimer = 0;
 
-  // 3. Curious Calico Cat "Bông Sen" perched on the Koi pond deck watching the fish!
+  // 3. Curious Calico Cat perched on the Koi pond wooden deck watching the fish
   const pondCat = buildCatRig(0xf5efe6, 0xd97706, 0xec4899, 0.98);
-  pondCat.root.position.set(-1.18, 0.19, HUB_POND_CONFIG.centerZ + HUB_POND_CONFIG.waterRadius + 0.16);
+  pondCat.root.position.set(
+    -1.18,
+    0.19,
+    HUB_POND_CONFIG.centerZ + HUB_POND_CONFIG.waterRadius + 0.16
+  );
   pondCat.root.rotation.y = Math.PI + 0.28;
   pondCat.legs[2].rotation.x = -0.95;
   pondCat.legs[3].rotation.x = -0.95;
   pondCat.bodyPivot.position.y = -0.05;
-  registerPet(
-    'cat_sen',
-    'cat',
-    'Mèo Bông Sen',
-    [
-      'Mèo Bông Sen vẫy chân trước chào bạn rồi quay lại ngắm đàn cá Koi!',
-      'Mèo Bông Sen kêu meo khe khẽ và thích thú khi được bạn xoa đầu!',
-    ],
-    pondCat,
-    false,
-    pondCat.root.position.x,
-    pondCat.root.position.z
-  );
+  group.add(pondCat.root);
 
-  // 4. Fluffy Brown-White Dog "Gấu" trotting near right meadow
+  // 4. Fluffy Brown-White Dog trotting peacefully in the right outer meadow (clear of Right Path)
   const gardenDog = buildDogRig(0x8c5b3c, 0xf3e5d0, 0xf59e0b, 1.08);
-  registerPet(
-    'dog_gau',
-    'dog',
-    'Cún Gấu',
-    [
-      'Cún Gấu nhảy bật lên phấn khích và chạy tới quấn quýt bên bạn!',
-      'Cún Gấu xoay một vòng tròn thật vui rồi vẫy đuôi chào đón!',
-    ],
-    gardenDog,
-    true,
-    6.9,
-    -1.6
-  );
+  group.add(gardenDog.root);
 
-  // 5. Cozy White-Cream Kitty "Sữa" near outer left lantern bench
+  // 5. Cozy White-Cream Kitty resting peacefully near the left lawn garden bench
   const cozyCat = buildCatRig(0xf4ece1, 0xe7c6a4, 0xef4444, 0.92);
-  cozyCat.root.position.set(-7.3, 0, 6.2);
+  cozyCat.root.position.set(-7.2, 0, 5.1);
   cozyCat.root.rotation.y = 0.82;
-  registerPet(
-    'cat_sua',
-    'cat',
-    'Mèo Sữa',
-    [
-      'Mèo Sữa dụi đầu ấm áp rồi nhảy lên vui vẻ chào bạn!',
-      'Mèo Sữa gừ gừ êm ái và vẫy đuôi thật dễ thương!',
-    ],
-    cozyCat,
-    false,
-    -7.3,
-    6.2
-  );
+  group.add(cozyCat.root);
 
-  // 6. Cheerful Golden-Cream Puppy "Cún Vàng" playing along the peaceful lawn near Thánh Địa La Vang!
+  // 6. Cheerful Golden-Cream Puppy playing on the open lawn beside Thánh Địa La Vang
   const laVangPup = buildDogRig(0xeab354, 0xfff8e7, 0x38bdf8, 0.96);
-  registerPet(
-    'dog_lavang',
-    'dog',
-    'Cún Vàng',
-    [
-      'Cún Vàng tung tăng chào đón bạn đến thăm Thánh Địa La Vang!',
-      'Cún Vàng nhảy cao vui nhộn và lon ton dẫn lối bên cạnh bạn!',
-    ],
-    laVangPup,
-    true,
-    -15.2,
-    5.6
-  );
-
-  // Pooled 3D Rising Heart & Sparkle Sprites (Zero runtime allocation in render loop!)
-  const heartTex = createHeartSparkleTexture();
-  const heartPool: HeartBurstParticle[] = [];
-  const poolSize = isMobile ? 12 : 20;
-  for (let i = 0; i < poolSize; i++) {
-    const mat = new THREE.SpriteMaterial({
-      map: heartTex,
-      color: i % 2 === 0 ? 0xfda4af : 0xfde68a,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    const sp = new THREE.Sprite(mat);
-    sp.visible = false;
-    sp.scale.set(0.42, 0.42, 1);
-    group.add(sp);
-    heartPool.push({
-      sprite: sp,
-      mat,
-      active: false,
-      age: 0,
-      maxAge: 1.25,
-      velX: 0,
-      velY: 1.15,
-      velZ: 0,
-    });
-  }
-
-  const spawnHearts = (origin: THREE.Vector3, count: number) => {
-    let spawned = 0;
-    for (let i = 0; i < heartPool.length && spawned < count; i++) {
-      const p = heartPool[i];
-      if (!p.active) {
-        p.active = true;
-        p.age = 0;
-        p.maxAge = 1.05 + (spawned % 3) * 0.22;
-        const ang = (spawned / count) * Math.PI * 2 + Math.random() * 0.4;
-        p.velX = Math.cos(ang) * 0.45;
-        p.velY = 1.15 + Math.random() * 0.45;
-        p.velZ = Math.sin(ang) * 0.45;
-        p.sprite.position.set(origin.x, origin.y + 0.72, origin.z);
-        p.sprite.visible = true;
-        p.mat.opacity = 1;
-        spawned++;
-      }
-    }
-  };
-
-  const byId = new Map<string, InteractivePetEntry>();
-  entries.forEach((e) => byId.set(e.id, e));
-
-  const interactWithPet = (petId: string, playerPos: THREE.Vector3): PetInteractionResult | null => {
-    const entry = byId.get(petId);
-    if (!entry) return null;
-    entry.excitedTimer = 2.25;
-    entry.spinAngle = 0;
-    if (entry.canFollow) {
-      entry.followTimer = 7.5;
-    }
-    spawnHearts(entry.rig.root.position, isMobile ? 4 : 6);
-
-    // If petting ball-playing pets, playfully bounce the ball toward the player!
-    if (petId === 'dog_mit' || petId === 'cat_muop') {
-      const dx = playerPos.x - ballPos.x;
-      const dz = playerPos.z - ballPos.z;
-      const d = Math.max(0.5, Math.hypot(dx, dz));
-      ballVel.set((dx / d) * 2.4, 0, (dz / d) * 2.4);
-      ballKickedTimer = 2.5;
-    }
-
-    const msg = entry.reactions[entry.reactionCursor % entry.reactions.length];
-    entry.reactionCursor += 1;
-    return {
-      petId: entry.id,
-      species: entry.species,
-      name: entry.name,
-      reactionVi: msg,
-    };
-  };
-
-  // Helper to smoothly steer a following pet beside the player while keeping out of the Koi Pond
-  const updateFollowingPet = (
-    entry: InteractivePetEntry,
-    elapsed: number,
-    delta: number,
-    playerPos: THREE.Vector3,
-    sideOffset: number
-  ) => {
-    const pos = entry.rig.root.position;
-    const tx = playerPos.x + Math.cos(elapsed * 0.6 + sideOffset) * 1.45;
-    const tz = playerPos.z + Math.sin(elapsed * 0.6 + sideOffset) * 1.45;
-    const dx = tx - pos.x;
-    const dz = tz - pos.z;
-    const dist = Math.hypot(dx, dz);
-
-    if (dist > 0.45) {
-      const speed = Math.min(3.9, 2.0 + dist * 0.55);
-      const step = Math.min(dist, speed * delta);
-      let nx = pos.x + (dx / dist) * step;
-      let nz = pos.z + (dz / dist) * step;
-      // Keep pets safely out of the Koi pond water
-      const pdx = nx - HUB_POND_CONFIG.centerX;
-      const pdz = nz - HUB_POND_CONFIG.centerZ;
-      const pd = Math.hypot(pdx, pdz);
-      if (pd < HUB_POND_CONFIG.collisionRadius + 0.35 && pd > 0.01) {
-        nx = HUB_POND_CONFIG.centerX + (pdx / pd) * (HUB_POND_CONFIG.collisionRadius + 0.35);
-        nz = HUB_POND_CONFIG.centerZ + (pdz / pd) * (HUB_POND_CONFIG.collisionRadius + 0.35);
-      }
-      pos.set(nx, 0, nz);
-      entry.rig.root.rotation.y = Math.atan2(dx, dz);
-      animatePetQuadruped(entry.rig, elapsed, sideOffset, 0.72, 0.11);
-    } else {
-      // Look up eagerly at the player and wag tail fast!
-      entry.rig.root.rotation.y = Math.atan2(playerPos.x - pos.x, playerPos.z - pos.z);
-      entry.rig.bodyPivot.position.y = Math.abs(Math.sin(elapsed * 6.5)) * 0.06;
-      entry.rig.tailPivot.rotation.z = Math.sin(elapsed * 18) * 0.55;
-      entry.rig.headPivot.rotation.x = -0.22;
-      for (const leg of entry.rig.legs) leg.rotation.x = 0;
-    }
-  };
+  group.add(laVangPup.root);
 
   return {
     group,
-    clickablePets,
-    interactWithPet,
-    update: (elapsed: number, delta: number, playerPos: THREE.Vector3) => {
-      // 1. Update pooled rising heart particles
-      for (let i = 0; i < heartPool.length; i++) {
-        const p = heartPool[i];
-        if (!p.active) continue;
-        p.age += delta;
-        if (p.age >= p.maxAge) {
-          p.active = false;
-          p.sprite.visible = false;
-          continue;
-        }
-        const t = p.age / p.maxAge;
-        p.sprite.position.x += p.velX * delta;
-        p.sprite.position.y += p.velY * delta;
-        p.sprite.position.z += p.velZ * delta;
-        p.mat.opacity = 1 - t;
-        const sc = 0.28 + Math.sin(t * Math.PI) * 0.28;
-        p.sprite.scale.set(sc, sc, 1);
-      }
+    update: (elapsed: number) => {
+      // Pair A: Autonomous figure-8 chase on the left-front meadow (cleanly off the stone road)
+      const tA = elapsed * 0.62;
+      const ax1 = -6.0 + Math.sin(tA) * 1.25;
+      const az1 = 5.2 + Math.sin(tA * 2) * 0.85;
+      gingerCat.root.position.set(ax1, 0, az1);
+      gingerCat.root.rotation.y = Math.atan2(Math.cos(tA) * 1.25, Math.cos(tA * 2) * 1.7);
+      animatePetQuadruped(gingerCat, elapsed, 0, 0.6, 0.07);
 
-      // 2. Interactive Orange Toy Ball Physics (player can kick it just by walking close!)
-      const distPlayerBall = Math.hypot(playerPos.x - ballPos.x, playerPos.z - ballPos.z);
-      if (distPlayerBall < 0.95 && ballKickedTimer < 1.8) {
-        const kx = ballPos.x - playerPos.x;
-        const kz = ballPos.z - playerPos.z;
-        const kl = Math.max(0.05, Math.hypot(kx, kz));
-        ballVel.set((kx / kl) * 4.2, 0, (kz / kl) * 4.2);
-        ballKickedTimer = 2.8;
-      }
+      const tA2 = tA - 0.62;
+      const ax2 = -6.0 + Math.sin(tA2) * 1.25;
+      const az2 = 5.2 + Math.sin(tA2 * 2) * 0.85;
+      goldenPup.root.position.set(ax2, 0, az2);
+      goldenPup.root.rotation.y = Math.atan2(Math.cos(tA2) * 1.25, Math.cos(tA2 * 2) * 1.7);
+      animatePetQuadruped(goldenPup, elapsed, 1.2, 0.66, 0.09);
 
-      if (ballKickedTimer > 0) {
-        ballKickedTimer = Math.max(0, ballKickedTimer - delta);
-        ballPos.x += ballVel.x * delta;
-        ballPos.z += ballVel.z * delta;
-        ballVel.multiplyScalar(Math.exp(-1.9 * delta));
-        // Keep ball safely inside right lawn bounds and out of pond
-        ballPos.x = THREE.MathUtils.clamp(ballPos.x, 2.2, 9.5);
-        ballPos.z = THREE.MathUtils.clamp(ballPos.z, 1.0, 7.6);
-        const bounce = Math.abs(Math.sin(elapsed * 7.5)) * (0.1 + ballVel.length() * 0.14);
-        playBall.position.set(ballPos.x, 0.16 + bounce, ballPos.z);
-        playBall.rotation.x += ballVel.z * delta * 3.5;
-        playBall.rotation.z -= ballVel.x * delta * 3.5;
-      } else {
-        const ballAngle = elapsed * 0.95;
-        const targetBx = 4.6 + Math.cos(ballAngle) * 1.15;
-        const targetBz = 3.8 + Math.sin(ballAngle) * 0.95;
-        ballPos.x = THREE.MathUtils.damp(ballPos.x, targetBx, 2.5, delta);
-        ballPos.z = THREE.MathUtils.damp(ballPos.z, targetBz, 2.5, delta);
-        const bounce = Math.abs(Math.sin(elapsed * 4.2)) * 0.24;
-        playBall.position.set(ballPos.x, 0.16 + bounce, ballPos.z);
-        playBall.rotation.x = elapsed * 3.5;
-        playBall.rotation.z = elapsed * 2.4;
-      }
+      // Pair B: Autonomous ball chase on the right-front meadow (cleanly off the timber road)
+      const ballAngle = elapsed * 0.88;
+      const bx = 6.3 + Math.cos(ballAngle) * 1.05;
+      const bz = 3.8 + Math.sin(ballAngle) * 0.85;
+      const bounce = Math.abs(Math.sin(elapsed * 4.2)) * 0.22;
+      playBall.position.set(bx, 0.16 + bounce, bz);
+      playBall.rotation.x = elapsed * 3.4;
+      playBall.rotation.z = elapsed * 2.2;
 
-      // 3. Routine autonomous movement OR excited follow-player behavior for each pet
-      const eGinger = byId.get('cat_cam')!;
-      const eGolden = byId.get('dog_bong')!;
-      const eCream = byId.get('dog_mit')!;
-      const eTux = byId.get('cat_muop')!;
-      const ePond = byId.get('cat_sen')!;
-      const eGarden = byId.get('dog_gau')!;
-      const eCozy = byId.get('cat_sua')!;
-      const eLaVang = byId.get('dog_lavang')!;
+      const dAngle = elapsed * 0.88 - 0.72;
+      const dx1 = bx + Math.cos(dAngle) * 0.98;
+      const dz1 = bz + Math.sin(dAngle) * 0.88;
+      creamPup.root.position.set(dx1, 0, dz1);
+      creamPup.root.rotation.y = Math.atan2(bx - dx1, bz - dz1);
+      animatePetQuadruped(creamPup, elapsed, 2.1, 0.64, 0.09);
 
-      // Pair A: Figure-8 joyful chase on left-front lawn
-      const tA = elapsed * 0.72;
-      if (eGinger.followTimer > 0) {
-        updateFollowingPet(eGinger, elapsed, delta, playerPos, 0.4);
-      } else {
-        const ax1 = -4.5 + Math.sin(tA) * 1.85;
-        const az1 = 3.5 + Math.sin(tA * 2) * 1.15;
-        gingerCat.root.position.set(ax1, 0, az1);
-        gingerCat.root.rotation.y = Math.atan2(Math.cos(tA) * 1.85, Math.cos(tA * 2) * 2.3);
-        animatePetQuadruped(gingerCat, elapsed, 0, 0.65, 0.08);
-      }
+      const cAngle = elapsed * 0.88 + 2.25;
+      const cx1 = bx + Math.cos(cAngle) * 0.94;
+      const cz1 = bz + Math.sin(cAngle) * 0.84;
+      tuxedoCat.root.position.set(cx1, 0, cz1);
+      tuxedoCat.root.rotation.y = Math.atan2(bx - cx1, bz - cz1);
+      animatePetQuadruped(tuxedoCat, elapsed, 3.4, 0.58, 0.075);
 
-      if (eGolden.followTimer > 0) {
-        updateFollowingPet(eGolden, elapsed, delta, playerPos, 2.1);
-      } else {
-        const tA2 = tA - 0.58;
-        const ax2 = -4.5 + Math.sin(tA2) * 1.85;
-        const az2 = 3.5 + Math.sin(tA2 * 2) * 1.15;
-        goldenPup.root.position.set(ax2, 0, az2);
-        goldenPup.root.rotation.y = Math.atan2(Math.cos(tA2) * 1.85, Math.cos(tA2 * 2) * 2.3);
-        animatePetQuadruped(goldenPup, elapsed, 1.2, 0.72, 0.1);
-      }
-
-      // Pair B: Ball chase on right-front lawn (always chases the live ball position!)
-      if (eCream.followTimer > 0) {
-        updateFollowingPet(eCream, elapsed, delta, playerPos, 3.6);
-      } else {
-        const dAngle = elapsed * 0.95 - 0.72;
-        const dx1 = ballPos.x + Math.cos(dAngle) * 1.05;
-        const dz1 = ballPos.z + Math.sin(dAngle) * 0.95;
-        creamPup.root.position.x = THREE.MathUtils.damp(creamPup.root.position.x, dx1, 3.8, delta);
-        creamPup.root.position.z = THREE.MathUtils.damp(creamPup.root.position.z, dz1, 3.8, delta);
-        creamPup.root.rotation.y = Math.atan2(
-          ballPos.x - creamPup.root.position.x,
-          ballPos.z - creamPup.root.position.z
-        );
-        animatePetQuadruped(creamPup, elapsed, 2.1, 0.68, 0.1);
-      }
-
-      if (eTux.followTimer > 0) {
-        updateFollowingPet(eTux, elapsed, delta, playerPos, 4.9);
-      } else {
-        const cAngle = elapsed * 0.95 + 2.25;
-        const cx1 = ballPos.x + Math.cos(cAngle) * 1.02;
-        const cz1 = ballPos.z + Math.sin(cAngle) * 0.9;
-        tuxedoCat.root.position.x = THREE.MathUtils.damp(tuxedoCat.root.position.x, cx1, 3.6, delta);
-        tuxedoCat.root.position.z = THREE.MathUtils.damp(tuxedoCat.root.position.z, cz1, 3.6, delta);
-        tuxedoCat.root.rotation.y = Math.atan2(
-          ballPos.x - tuxedoCat.root.position.x,
-          ballPos.z - tuxedoCat.root.position.z
-        );
-        animatePetQuadruped(tuxedoCat, elapsed, 3.4, 0.62, 0.085);
-      }
-
-      // Pond Cat watching Koi fish & waving paw
+      // Pond Cat watching swimming Koi fish & gently waving paw
       pondCat.headPivot.rotation.y = Math.sin(elapsed * 1.25) * 0.42;
       pondCat.headPivot.rotation.x = 0.24 + Math.sin(elapsed * 2.1) * 0.06;
       pondCat.tailPivot.rotation.z = Math.sin(elapsed * 2.6) * 0.35;
       const pawWave = Math.max(0, Math.sin(elapsed * 1.6 - 0.5));
       pondCat.legs[1].rotation.x = -pawWave * 0.85;
 
-      // Garden Dog trotting in right meadow
-      if (eGarden.followTimer > 0) {
-        updateFollowingPet(eGarden, elapsed, delta, playerPos, 1.3);
-      } else {
-        const gT = elapsed * 0.48;
-        const gx = 6.9 + Math.cos(gT) * 1.35;
-        const gz = -1.6 + Math.sin(gT) * 1.85;
-        gardenDog.root.position.set(gx, 0, gz);
-        gardenDog.root.rotation.y = Math.atan2(-Math.sin(gT) * 1.35, Math.cos(gT) * 1.85);
-        animatePetQuadruped(gardenDog, elapsed, 4.2, 0.54, 0.065);
-      }
+      // Garden Dog trotting peacefully in right outer meadow (cleanly clear of Right Path)
+      const gT = elapsed * 0.44;
+      const gx = 10.6 + Math.cos(gT) * 1.15;
+      const gz = 0.2 + Math.sin(gT) * 1.35;
+      gardenDog.root.position.set(gx, 0, gz);
+      gardenDog.root.rotation.y = Math.atan2(-Math.sin(gT) * 1.15, Math.cos(gT) * 1.35);
+      animatePetQuadruped(gardenDog, elapsed, 4.2, 0.52, 0.065);
 
-      // Cozy White Kitty swaying tail
+      // Cozy White Kitty relaxing & swaying tail
       cozyCat.headPivot.rotation.y = Math.sin(elapsed * 0.8) * 0.35;
       cozyCat.tailPivot.rotation.z = Math.sin(elapsed * 1.8) * 0.26;
       cozyCat.bodyPivot.position.y = Math.sin(elapsed * 2.2) * 0.012;
 
-      // La Vang Lawn Puppy bounding joyfully near the pilgrimage promenade
-      if (eLaVang.followTimer > 0) {
-        updateFollowingPet(eLaVang, elapsed, delta, playerPos, 5.6);
-      } else {
-        const lT = elapsed * 0.64;
-        const lx = -15.4 + Math.cos(lT) * 1.75;
-        const lz = 6.1 + Math.sin(lT) * 1.15;
-        laVangPup.root.position.set(lx, 0, lz);
-        laVangPup.root.rotation.y = Math.atan2(-Math.sin(lT) * 1.75, Math.cos(lT) * 1.15);
-        animatePetQuadruped(laVangPup, elapsed, 5.1, 0.66, 0.095);
-      }
-
-      // 4. Overlay Joyful Excited Jump/Spin Reactions & Proximity Curiosity on all 8 pets!
-      for (let i = 0; i < entries.length; i++) {
-        const e = entries[i];
-        if (e.followTimer > 0) {
-          e.followTimer = Math.max(0, e.followTimer - delta);
-        }
-
-        const pDist = Math.hypot(
-          playerPos.x - e.rig.root.position.x,
-          playerPos.z - e.rig.root.position.z
-        );
-
-        if (e.excitedTimer > 0) {
-          e.excitedTimer = Math.max(0, e.excitedTimer - delta);
-          const progress = 1 - e.excitedTimer / 2.25;
-          if (e.species === 'dog') {
-            // Ecstatic double jump + happy 360° spin + turbo tail wag!
-            const jumpH = Math.abs(Math.sin(progress * Math.PI * 3)) * 0.48;
-            e.rig.bodyPivot.position.y += jumpH;
-            e.rig.bodyPivot.rotation.y = progress * Math.PI * 4;
-            e.rig.tailPivot.rotation.z = Math.sin(elapsed * 26) * 0.72;
-            e.rig.headPivot.rotation.z = Math.sin(elapsed * 16) * 0.24;
-          } else {
-            // Adorable playful kitty pounce-hop + happy wiggle!
-            const hop = Math.abs(Math.sin(progress * Math.PI * 2.5)) * 0.36;
-            e.rig.bodyPivot.position.y += hop;
-            e.rig.bodyPivot.rotation.z = Math.sin(elapsed * 14) * 0.22;
-            e.rig.tailPivot.rotation.z = Math.sin(elapsed * 18) * 0.62;
-          }
-          if (e.excitedTimer <= 0.01) {
-            e.rig.bodyPivot.rotation.y = 0;
-            e.rig.bodyPivot.rotation.z = 0;
-          }
-        } else if (pDist < 3.1) {
-          // Proximity curiosity: pet notices the player, perks head up, and wags tail joyfully!
-          e.rig.tailPivot.rotation.z = Math.sin(elapsed * 18 + i) * 0.56;
-          e.rig.headPivot.rotation.x = -0.18;
-          if (!e.canFollow && e.id === 'cat_sua') {
-            e.rig.root.rotation.y = Math.atan2(
-              playerPos.x - e.rig.root.position.x,
-              playerPos.z - e.rig.root.position.z
-            );
-          }
-        }
-      }
+      // La Vang Lawn Puppy bounding happily on the open grass near the shrine
+      const lT = elapsed * 0.58;
+      const lx = -15.6 + Math.cos(lT) * 1.5;
+      const lz = 6.5 + Math.sin(lT) * 0.9;
+      laVangPup.root.position.set(lx, 0, lz);
+      laVangPup.root.rotation.y = Math.atan2(-Math.sin(lT) * 1.5, Math.cos(lT) * 0.9);
+      animatePetQuadruped(laVangPup, elapsed, 5.1, 0.64, 0.09);
     },
   };
 }
@@ -1655,14 +1521,13 @@ export function buildChillGardenProps(
     group.add(bg);
   };
 
-  // Garden benches placed cleanly outside the outer edges of both roads (100% unobstructed paths!)
-  buildBench(-7.8, 5.8, 0.72);
-  buildBench(-9.6, 2.2, 1.05);
-  buildBench(8.6, 2.0, -1.18);
+  // Garden benches placed cleanly in the outer lawn meadows (100% clear of all roads & La Vang promenade!)
+  buildBench(-7.8, 4.2, 0.72);
+  buildBench(10.2, 2.4, -1.18);
 
-  // --- 2. Cozy Stone Campfire / Brazier Nook on the Right-Side Lawn (x=8.4, z=6.0) ---
+  // --- 2. Cozy Stone Campfire / Brazier Nook on the Right-Side Lawn (x=8.8, z=6.2) ---
   const fireGroup = new THREE.Group();
-  fireGroup.position.set(8.4, 0, 6.0);
+  fireGroup.position.set(8.8, 0, 6.2);
 
   // Ring of warm river stones
   for (let i = 0; i < 12; i++) {
@@ -1760,22 +1625,23 @@ export function buildChillGardenProps(
   const bulbMatWarm = new THREE.MeshBasicMaterial({ color: 0xffe49c });
   const bulbMatPeach = new THREE.MeshBasicMaterial({ color: 0xffc67c });
 
+  // Positioned cleanly outside Central Plaza, both curved roads, and the La Vang walk corridor
   const postCoords: [number, number][] = [
-    [-4.8, 8.8],
-    [-6.6, 2.2],
-    [4.8, 8.8],
-    [6.6, 2.2],
+    [-5.6, 11.6],
+    [-6.8, 5.2],
+    [5.6, 11.6],
+    [6.8, 5.2],
   ];
   postCoords.forEach(([px, pz]) => {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 3.7, 8), cedarMat);
-    post.position.set(px, 1.85, pz);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 3.75, 8), cedarMat);
+    post.position.set(px, 1.875, pz);
     group.add(post);
   });
 
   const garlandSpans: [THREE.Vector3, THREE.Vector3][] = [
-    [new THREE.Vector3(-4.8, 3.55, 8.8), new THREE.Vector3(-6.6, 3.55, 2.2)],
-    [new THREE.Vector3(4.8, 3.55, 8.8), new THREE.Vector3(6.6, 3.55, 2.2)],
-    [new THREE.Vector3(-4.8, 3.55, 8.8), new THREE.Vector3(4.8, 3.55, 8.8)],
+    [new THREE.Vector3(-5.6, 3.65, 11.6), new THREE.Vector3(-6.8, 3.65, 5.2)],
+    [new THREE.Vector3(5.6, 3.65, 11.6), new THREE.Vector3(6.8, 3.65, 5.2)],
+    [new THREE.Vector3(-5.6, 3.65, 11.6), new THREE.Vector3(5.6, 3.65, 11.6)],
   ];
   garlandSpans.forEach(([a, b]) => {
     const mid = a.clone().lerp(b, 0.5);
@@ -1840,9 +1706,14 @@ export function buildChillGardenProps(
     const r = 6.6 + (i % 7) * 1.15;
     const fx = Math.cos(a) * r;
     const fz = Math.sin(a) * r + 1.2;
-    // Keep out of pond water
+    // Keep wildflowers strictly out of pond water, central plaza, and all curved walkways
     const dPond = Math.hypot(fx - HUB_POND_CONFIG.centerX, fz - HUB_POND_CONFIG.centerZ);
-    dummy.position.set(fx, dPond < HUB_POND_CONFIG.collisionRadius ? -2.0 : 0.08, fz);
+    const dPlaza = Math.hypot(fx, fz - 7.6);
+    const onSideRoad = Math.abs(Math.abs(fx) - (5.2 - fz) * 0.88) < 2.55 && fz > -7.5 && fz < 6.6;
+    const onLaVangRoad =
+      fx < -6.5 && fx > -20.5 && Math.abs(fz - (-0.4 + ((fx + 7.6) / -11.6) * 4.0)) < 2.4;
+    const hideFlower = dPond < HUB_POND_CONFIG.collisionRadius + 0.4 || dPlaza < 5.4 || onSideRoad || onLaVangRoad;
+    dummy.position.set(fx, hideFlower ? -2.0 : 0.08, fz);
     dummy.scale.setScalar(0.8 + (i % 3) * 0.35);
     dummy.rotation.set(0, a, 0);
     dummy.updateMatrix();
@@ -1918,12 +1789,12 @@ export function buildGardenStoneBenches(
   const courtyardTarget = new THREE.Vector3(0, 1.0, 4.2);
 
   const placements: { x: number; z: number; rotY: number; look: THREE.Vector3 }[] = [
-    // Overlooking the Koi Pond & Hòn Non Bộ from front-left & front-right of the viewing deck
-    { x: -3.25, z: 0.18, rotY: -0.45, look: pondTarget },
-    { x: 3.25, z: 0.18, rotY: 0.45, look: pondTarget },
-    // Peaceful outer courtyard stone benches framing the central compass plaza
-    { x: -5.4, z: 9.8, rotY: -2.42, look: courtyardTarget },
-    { x: 5.4, z: 9.8, rotY: 2.42, look: courtyardTarget },
+    // Overlooking the Koi Pond & Saint Joseph monument cleanly beside the deck (>2.7m clear of roads!)
+    { x: -2.75, z: -0.35, rotY: -0.45, look: pondTarget },
+    { x: 2.75, z: -0.35, rotY: 0.45, look: pondTarget },
+    // Peaceful outer courtyard stone benches framing the central compass plaza (clear of candy canes!)
+    { x: -5.6, z: 10.2, rotY: -2.42, look: courtyardTarget },
+    { x: 5.6, z: 10.2, rotY: 2.42, look: courtyardTarget },
   ];
 
   placements.forEach((pl) => {

@@ -1,13 +1,17 @@
 import * as THREE from 'three';
 import type { HubPortalId } from '../data/prayers';
-import { buildChristmasWreath, buildHubChristmasDecor } from './christmasDecor';
+import {
+  buildChristmasWreath,
+  buildFestiveGarlandSwag,
+  buildHubChristmasDecor,
+} from './christmasDecor';
+import { createDayNightState, updateDayNightState } from './dayNightCycle';
 import {
   buildChillGardenProps,
   buildCourtyardPets,
   buildGardenStoneBenches,
   buildKoiPondAndRockery,
   HUB_POND_CONFIG,
-  type PetInteractionResult,
 } from './hubPetsAndPond';
 import {
   buildLaVangShrine,
@@ -41,6 +45,8 @@ export interface CrossroadsHubInstance {
   fog: THREE.FogExp2;
   backgroundColor: THREE.Color;
   exposure: number;
+  environmentIntensity: number;
+  nightFactor: number;
   spawnPosition: THREE.Vector3;
   spawnYaw: number;
   walkBounds: {
@@ -55,14 +61,12 @@ export interface CrossroadsHubInstance {
   clickablePortals: THREE.Mesh[];
   grottoSeats: HubStoneSeat[];
   clickableGrottoBenches: THREE.Mesh[];
-  clickablePets: THREE.Mesh[];
   laVangWalkTarget: THREE.Vector3;
   laVangZone: {
     center: THREE.Vector3;
     radius: number;
     statueLookAt: THREE.Vector3;
   };
-  interactWithPet: (petId: string, playerPos: THREE.Vector3) => PetInteractionResult | null;
   update: (elapsed: number, delta: number, playerPos: THREE.Vector3) => void;
 }
 
@@ -70,7 +74,8 @@ function createSignboardSprite(
   titleVi: string,
   subtitleVi: string,
   accentHex: string,
-  bgGlowHex: string
+  bgGlowHex: string,
+  maxAniso = 4
 ): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -79,8 +84,8 @@ function createSignboardSprite(
 
   // Soft outer aura behind signboard for crisp legibility against twilight sky
   ctx.shadowColor = bgGlowHex;
-  ctx.shadowBlur = 28;
-  ctx.fillStyle = 'rgba(13, 10, 9, 0.95)';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = 'rgba(13, 10, 9, 0.94)';
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 8;
   ctx.beginPath();
@@ -90,20 +95,20 @@ function createSignboardSprite(
   ctx.stroke();
 
   // Inner refined accent frame
-  ctx.strokeStyle = 'rgba(255, 250, 240, 0.22)';
+  ctx.strokeStyle = 'rgba(255, 250, 240, 0.24)';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.roundRect(44, 38, 936, 194, 24);
   ctx.stroke();
 
   // Downward pointer arrow anchoring the board clearly to the building below
-  ctx.fillStyle = 'rgba(13, 10, 9, 0.96)';
+  ctx.fillStyle = 'rgba(13, 10, 9, 0.95)';
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.moveTo(476, 246);
-  ctx.lineTo(548, 246);
-  ctx.lineTo(512, 292);
+  ctx.moveTo(478, 246);
+  ctx.lineTo(546, 246);
+  ctx.lineTo(512, 290);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -122,18 +127,21 @@ function createSignboardSprite(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
   tex.needsUpdate = true;
 
   const mat = new THREE.SpriteMaterial({
     map: tex,
     transparent: true,
-    depthTest: false,
+    depthTest: true,
     depthWrite: false,
     fog: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(7.6, 2.3, 1);
-  sprite.renderOrder = 50;
+  sprite.scale.set(5.4, 1.62, 1);
+  sprite.renderOrder = 20;
   return sprite;
 }
 
@@ -150,10 +158,20 @@ export function buildCrossroadsHub(
 ): CrossroadsHubInstance {
   const group = new THREE.Group();
 
-  // --- 1. Dreamy Twilight Indigo-to-Peach Horizon Sky Dome ---
+  // --- 1. Real-Time Solar & Atmospheric Sky Dome (Sáng · Trưa · Chiều · Tối) ---
+  const dayNight = createDayNightState();
+  updateDayNightState(dayNight, new Date());
+
   const skyMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
+      uZenith: { value: dayNight.zenithColor.clone() },
+      uMid: { value: dayNight.midColor.clone() },
+      uHorizon: { value: dayNight.horizonColor.clone() },
+      uSunGlow: { value: dayNight.sunGlowColor.clone() },
+      uSunDir: { value: dayNight.sunDirection.clone() },
+      uGlowStrength: { value: dayNight.glowStrength },
+      uNightFactor: { value: dayNight.nightFactor },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -163,21 +181,82 @@ export function buildCrossroadsHub(
       }
     `,
     fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uZenith;
+      uniform vec3 uMid;
+      uniform vec3 uHorizon;
+      uniform vec3 uSunGlow;
+      uniform vec3 uSunDir;
+      uniform float uGlowStrength;
+      uniform float uNightFactor;
       varying vec3 vDir;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2D(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      float fbmClouds(vec2 uv) {
+        float v = 0.0;
+        float amp = 0.52;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 4; i++) {
+          v += amp * noise2D(uv);
+          uv = rot * uv * 2.04 + vec2(3.7, 1.9);
+          amp *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, -0.1, 1.0);
-        vec3 zenith = vec3(0.05, 0.07, 0.16);
-        vec3 mid = vec3(0.14, 0.15, 0.28);
-        vec3 horizon = vec3(0.45, 0.28, 0.26);
-        vec3 warmGlow = vec3(0.72, 0.44, 0.28);
 
-        vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, h));
-        col = mix(col, zenith, smoothstep(0.28, 0.85, h));
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.30, h));
+        col = mix(col, uZenith, smoothstep(0.30, 0.88, h));
 
-        vec3 sunsetDir = normalize(vec3(0.0, 0.08, -1.0));
-        float glow = pow(max(dot(d, sunsetDir), 0.0), 6.0);
-        col += warmGlow * glow * 0.42;
+        vec3 glowDir = normalize(uSunDir);
+        float sunDot = max(dot(d, glowDir), 0.0);
+        float glow = pow(sunDot, 5.0);
+        float tightSolar = pow(sunDot, 28.0);
+        col += uSunGlow * (glow * uGlowStrength + tightSolar * 0.35 * (1.0 - uNightFactor * 0.85));
+
+        // Drifting volumetric procedural sky clouds above the horizon
+        if (d.y > 0.03) {
+          vec2 cloudUv = d.xz / (d.y + 0.24) * 1.45;
+          vec2 drift = vec2(uTime * 0.0085, uTime * 0.0038);
+          float c1 = fbmClouds(cloudUv + drift);
+          float c2 = fbmClouds(cloudUv * 1.85 - drift * 0.7 + vec2(4.2, 1.7));
+          float cloudDensity = smoothstep(0.47, 0.78, c1 * 0.68 + c2 * 0.32);
+          float horizonFade = smoothstep(0.03, 0.24, d.y) * smoothstep(0.98, 0.58, d.y);
+          float cloudMask = cloudDensity * horizonFade;
+
+          // Silver-lining & sunset/sunrise warm rim illumination on clouds
+          float sunEdge = pow(sunDot, 3.0) * (1.0 - uNightFactor * 0.6);
+          vec3 cloudDayBase = mix(vec3(0.95, 0.97, 1.0), uSunGlow * 1.25, 0.25 + sunEdge * 0.55);
+          vec3 cloudNightBase = mix(uMid * 1.38, vec3(0.38, 0.44, 0.62), 0.35);
+          vec3 cloudCol = mix(cloudDayBase, cloudNightBase, uNightFactor);
+          col = mix(col, cloudCol, cloudMask * mix(0.62, 0.32, uNightFactor));
+        }
+
+        // Subtle luminous Milky Way / celestial mist band on deep starry nights
+        if (uNightFactor > 0.25 && d.y > 0.08) {
+          float band = exp(-abs(d.x * 0.62 + d.z * 0.45 - d.y * 0.42 + 0.15) * 4.5);
+          float dust = fbmClouds(d.xz * 4.2 + vec2(1.4, 2.8));
+          col += vec3(0.18, 0.24, 0.46) * band * dust * uNightFactor * smoothstep(0.08, 0.38, d.y) * 0.48;
+        }
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -185,63 +264,127 @@ export function buildCrossroadsHub(
     side: THREE.BackSide,
     depthWrite: false,
   });
-  group.add(new THREE.Mesh(new THREE.SphereGeometry(120, 32, 24), skyMat));
+  group.add(new THREE.Mesh(new THREE.SphereGeometry(124, 40, 28), skyMat));
 
-  // Soft Glowing Twilight Moon in back sky
-  const moonMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(3.2, 24, 24),
-    new THREE.MeshBasicMaterial({ color: 0xfff4d6 })
-  );
-  moonMesh.position.set(0, 26, -78);
+  // Real-Time Rising/Setting Sun + Radiant Halo (Sáng / Trưa / Chiều)
+  const sunMat = new THREE.MeshBasicMaterial({
+    color: 0xfff8dc,
+    transparent: true,
+    opacity: dayNight.sunOpacity,
+  });
+  const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(3.8, 24, 24), sunMat);
+  sunMesh.position.copy(dayNight.sunPosition);
+  group.add(sunMesh);
+
+  const sunHaloMat = new THREE.SpriteMaterial({
+    map: textures.glowSprite,
+    color: 0xffdf8a,
+    transparent: true,
+    opacity: dayNight.sunOpacity * 0.68,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sunHalo = new THREE.Sprite(sunHaloMat);
+  sunHalo.position.copy(dayNight.sunPosition);
+  sunHalo.scale.set(30, 30, 1);
+  group.add(sunHalo);
+
+  // Real-Time Glowing Night Moon + Soft Halo (Buổi tối)
+  const moonMat = new THREE.MeshBasicMaterial({
+    color: 0xfff4d6,
+    transparent: true,
+    opacity: dayNight.moonOpacity,
+  });
+  const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 24), moonMat);
+  moonMesh.position.copy(dayNight.moonPosition);
   group.add(moonMesh);
 
-  const moonHalo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: textures.glowSprite,
-      color: 0xfde68a,
-      transparent: true,
-      opacity: 0.34,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  moonHalo.position.copy(moonMesh.position);
+  const moonHaloMat = new THREE.SpriteMaterial({
+    map: textures.glowSprite,
+    color: 0xfde68a,
+    transparent: true,
+    opacity: dayNight.moonOpacity * 0.36,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const moonHalo = new THREE.Sprite(moonHaloMat);
+  moonHalo.position.copy(dayNight.moonPosition);
   moonHalo.scale.set(22, 22, 1);
   group.add(moonHalo);
 
-  // Subtle starry night dome points (lighter count on mobile)
-  const starCount = isMobile ? 160 : 320;
+  // Individually twinkling multi-color starfield shader (diamond-white, pale sapphire & warm gold)
+  const starCount = isMobile ? 240 : 480;
   const starPos = new Float32Array(starCount * 3);
+  const starSeed = new Float32Array(starCount);
+  const starSize = new Float32Array(starCount);
   for (let i = 0; i < starCount; i++) {
     const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(0.16 + Math.random() * 0.82);
+    const phi = Math.acos(0.14 + Math.random() * 0.84);
     const r = 104;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi);
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    starSeed[i] = Math.random();
+    starSize[i] = 1.4 + Math.pow(Math.random(), 2.2) * 3.2;
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const stars = new THREE.Points(
-    starGeo,
-    new THREE.PointsMaterial({
-      color: 0xe8eefc,
-      size: 0.55,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-    })
-  );
+  starGeo.setAttribute('aSeed', new THREE.BufferAttribute(starSeed, 1));
+  starGeo.setAttribute('aSize', new THREE.BufferAttribute(starSize, 1));
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: dayNight.starOpacity },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uPixelRatio;
+      attribute float aSeed;
+      attribute float aSize;
+      varying float vTwinkle;
+      varying float vSeed;
+      void main() {
+        vSeed = aSeed;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float tw = 0.5 + 0.5 * sin(uTime * (1.8 + aSeed * 3.4) + aSeed * 62.83);
+        vTwinkle = 0.45 + 0.55 * pow(tw, 1.8);
+        gl_PointSize = aSize * (0.8 + 0.35 * vTwinkle) * uPixelRatio;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      varying float vTwinkle;
+      varying float vSeed;
+      void main() {
+        vec2 uv = gl_PointCoord - vec2(0.5);
+        float d = length(uv);
+        if (d > 0.5) discard;
+        float glow = pow(1.0 - d * 2.0, 2.2);
+        vec3 col = vSeed < 0.33
+          ? vec3(1.0, 0.91, 0.72)
+          : (vSeed < 0.68 ? vec3(0.95, 0.97, 1.0) : vec3(0.74, 0.87, 1.0));
+        gl_FragColor = vec4(col * 1.25, glow * vTwinkle * uOpacity);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const stars = new THREE.Points(starGeo, starMat);
   group.add(stars);
 
-  // --- 2. Vast Twilight Meadow Ground (with crisp circular cutout for the recessed Koi Pond!) ---
+  // --- 2. Vast Courtyard Meadow Ground (with crisp circular cutout for the recessed Koi Pond!) ---
   const meadowMat = new THREE.MeshStandardMaterial({
     map: textures.meadowAlbedo,
-    roughness: 0.94,
+    bumpMap: textures.meadowBump,
+    bumpScale: 0.032,
+    roughness: 0.9,
     metalness: 0.02,
   });
   const ground = new THREE.Mesh(
-    new THREE.RingGeometry(HUB_POND_CONFIG.waterRadius - 0.08, 125, isMobile ? 40 : 64, 1),
+    new THREE.RingGeometry(HUB_POND_CONFIG.waterRadius - 0.08, 125, isMobile ? 44 : 64, 1),
     meadowMat
   );
   ground.rotation.x = -Math.PI / 2;
@@ -249,49 +392,159 @@ export function buildCrossroadsHub(
   ground.receiveShadow = true;
   group.add(ground);
 
+  // Sculpted Organic Multi-Peak Distant Mountain Ridges (replaces low-poly cones with natural misty horizon)
+  const hillDayColor = new THREE.Color(0x3b5d4c);
+  const hillNightColor = new THREE.Color(0x161d2b);
   const hillMat = new THREE.MeshStandardMaterial({
-    color: 0x171c26,
-    roughness: 0.95,
-    flatShading: true,
+    color: 0x161d2b,
+    roughness: 0.94,
+    metalness: 0.02,
   });
+
+  const buildOrganicMountain = (radius: number, height: number, seed: number): THREE.BufferGeometry => {
+    const geo = new THREE.ConeGeometry(radius, height, isMobile ? 18 : 28, 6);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const hFrac = THREE.MathUtils.clamp((vy + height * 0.5) / height, 0, 1);
+      const ang = Math.atan2(vz, vx);
+      const ridge =
+        Math.sin(ang * 3.0 + seed) * 0.22 +
+        Math.cos(ang * 5.0 - seed * 1.7) * 0.12 +
+        Math.sin(ang * 7.0 + hFrac * 4.0 + seed) * 0.06;
+      const radialMod = 1.0 + ridge * (1.0 - hFrac * 0.45);
+      // Softly round the summit peak so it reads as a natural highland hill rather than a sharp spike
+      const smoothY = -height * 0.5 + Math.pow(hFrac, 0.86) * height + ridge * height * 0.08 * hFrac;
+      pos.setXYZ(i, vx * radialMod, smoothY, vz * radialMod);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+
   const hillConfigs = [
-    { x: -52, z: -46, r: 26, h: 16 },
-    { x: -18, z: -56, r: 30, h: 19 },
-    { x: 18, z: -54, r: 28, h: 17 },
-    { x: 48, z: -40, r: 26, h: 15 },
-    { x: -70, z: -4, r: 26, h: 15 },
-    { x: 58, z: -8, r: 24, h: 13 },
+    { x: -56, z: -50, r: 30, h: 19, seed: 1.2 },
+    { x: -20, z: -60, r: 34, h: 23, seed: 2.7 },
+    { x: 20, z: -58, r: 32, h: 21, seed: 4.1 },
+    { x: 54, z: -44, r: 30, h: 18, seed: 5.5 },
+    { x: -74, z: -6, r: 28, h: 17, seed: 3.3 },
+    { x: 64, z: -10, r: 28, h: 16, seed: 6.2 },
+    { x: 0, z: -72, r: 40, h: 26, seed: 0.8 },
   ];
   hillConfigs.forEach((h) => {
-    const mesh = new THREE.Mesh(new THREE.ConeGeometry(h.r, h.h, 9), hillMat);
-    mesh.position.set(h.x, h.h * 0.44 - 0.5, h.z);
+    const mesh = new THREE.Mesh(buildOrganicMountain(h.r, h.h, h.seed), hillMat);
+    mesh.position.set(h.x, h.h * 0.42 - 0.6, h.z);
     group.add(mesh);
   });
+
+  // GPU-Instanced Wind-Swaying 3D Meadow Grass Tufts & Wildflower Accents (full PBR lighting + smooth breeze!)
+  const grassWindUniform = { value: 0 };
+  const bladeGeo = new THREE.ConeGeometry(0.055, 0.42, 3, 2);
+  bladeGeo.translate(0, 0.21, 0);
+  const grassMat = new THREE.MeshStandardMaterial({
+    color: 0x4b7d4e,
+    roughness: 0.78,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  grassMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = grassWindUniform;
+    shader.vertexShader = 'uniform float uWindTime;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      #ifdef USE_INSTANCING
+        float gx = instanceMatrix[3][0];
+        float gz = instanceMatrix[3][2];
+      #else
+        float gx = 0.0;
+        float gz = 0.0;
+      #endif
+      float tip = clamp(position.y / 0.42, 0.0, 1.0);
+      float sway = sin(uWindTime * 2.1 + gx * 0.42 + gz * 0.35) * 0.095
+                 + cos(uWindTime * 3.4 + gx * 0.85) * 0.032;
+      transformed.x += sway * tip * tip;
+      transformed.z += sway * 0.6 * tip * tip;
+      `
+    );
+  };
+
+  const grassCount = isMobile ? 240 : 540;
+  const grassMesh = new THREE.InstancedMesh(bladeGeo, grassMat, grassCount);
+  grassMesh.receiveShadow = true;
+  const gDummy = new THREE.Object3D();
+  const gColor = new THREE.Color();
+  let placedGrass = 0;
+  let grassSeed = 1337;
+  const nextRand = () => {
+    grassSeed = (grassSeed * 16807) % 2147483647;
+    return (grassSeed - 1) / 2147483646;
+  };
+  let attempts = 0;
+  while (placedGrass < grassCount && attempts < grassCount * 6) {
+    attempts++;
+    const gx = -32 + nextRand() * 52;
+    const gz = -22 + nextRand() * 38;
+    // Keep stone plazas, Koi pond, walkways, buildings, and La Vang esplanade 100% clean
+    if (Math.hypot(gx - HUB_POND_CONFIG.centerX, gz - HUB_POND_CONFIG.centerZ) < 6.0) continue;
+    if (Math.hypot(gx, gz - 7.6) < 5.8) continue;
+    if (Math.hypot(gx + 11.6, gz + 7.2) < 9.2) continue;
+    if (Math.hypot(gx - 11.6, gz + 7.2) < 7.2) continue;
+    if (Math.hypot(gx - (LA_VANG_POS.x + 1.4), gz - (LA_VANG_POS.z + 1.2)) < 9.8) continue;
+    // Avoid curved stone roads roughly connecting (0,5.2) to (±11.4, -6.2) AND La Vang Promenade!
+    if (Math.abs(Math.abs(gx) - (5.2 - gz) * 0.88) < 2.45 && gz > -7.5 && gz < 6.5) continue;
+    if (gx < -6.5 && gx > -20.5 && Math.abs(gz - (-0.4 + ((gx + 7.6) / -11.6) * 4.0)) < 2.35) {
+      continue;
+    }
+
+    gDummy.position.set(gx, 0, gz);
+    gDummy.rotation.set((nextRand() - 0.5) * 0.25, nextRand() * Math.PI * 2, (nextRand() - 0.5) * 0.25);
+    const sc = 0.65 + nextRand() * 0.95;
+    gDummy.scale.set(sc * (0.9 + nextRand() * 0.4), sc * (0.75 + nextRand() * 0.6), sc);
+    gDummy.updateMatrix();
+    grassMesh.setMatrixAt(placedGrass, gDummy.matrix);
+    // Natural meadow greens with occasional warm sunlit yellow-green tips
+    gColor.setHSL(0.27 + nextRand() * 0.11, 0.38 + nextRand() * 0.22, 0.28 + nextRand() * 0.2);
+    grassMesh.setColorAt(placedGrass, gColor);
+    placedGrass++;
+  }
+  grassMesh.count = placedGrass;
+  grassMesh.instanceMatrix.needsUpdate = true;
+  if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+  grassMesh.computeBoundingSphere();
+  group.add(grassMesh);
 
   // --- 3. Central Stone Compass Crossroads Plaza ---
   const cobbleMat = new THREE.MeshStandardMaterial({
     map: textures.cobbleAlbedo,
-    roughness: 0.74,
+    bumpMap: textures.cobbleBump,
+    bumpScale: 0.036,
+    roughnessMap: textures.cobbleRoughness,
+    roughness: 0.82,
     metalness: 0.06,
   });
   const warmStoneMat = new THREE.MeshStandardMaterial({
     color: 0x62564a,
     map: textures.stoneAlbedo,
     bumpMap: textures.stoneBump,
-    bumpScale: 0.025,
-    roughness: 0.78,
+    bumpScale: 0.028,
+    roughness: 0.76,
   });
   const cedarMat = new THREE.MeshStandardMaterial({
     color: 0x6c4328,
     map: textures.woodAlbedo,
-    roughness: 0.66,
+    bumpMap: textures.woodBump,
+    bumpScale: 0.02,
+    roughness: 0.64,
   });
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xf5b95b,
     emissive: 0xd97706,
-    emissiveIntensity: 0.42,
-    roughness: 0.28,
-    metalness: 0.85,
+    emissiveIntensity: 0.46,
+    roughness: 0.22,
+    metalness: 0.88,
   });
 
   const centralPlaza = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.0, 0.12, 36), cobbleMat);
@@ -308,8 +561,8 @@ export function buildCrossroadsHub(
   const koiPond = buildKoiPondAndRockery(textures, isMobile);
   group.add(koiPond.group);
 
-  // Playful Interactive Dogs & Cats playing around the courtyard & La Vang lawn
-  const courtyardPets = buildCourtyardPets(isMobile);
+  // Autonomous Playful Dogs & Cats roaming peacefully in the open meadows & La Vang lawn
+  const courtyardPets = buildCourtyardPets();
   group.add(courtyardPets.group);
 
   // Cozy Chill Outdoor Garden Nooks (wooden benches outside roads, campfire, Edison lights, flowers)
@@ -337,33 +590,9 @@ export function buildCrossroadsHub(
     ...gardenStoneBenches.clickableBenches,
   ];
 
-  // Wooden directional signpost at the fork (z = 2.5)
-  const forkPost = new THREE.Group();
-  forkPost.position.set(0, 0, 2.2);
-  const postPole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.75, 12), cedarMat);
-  postPole.position.y = 1.375;
-  postPole.castShadow = true;
-  forkPost.add(postPole);
+  // Keep the central plaza fork 100% open & unobstructed (all destinations have clear elevated signboards)
 
-  const leftArmSign = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 0.08), cedarMat);
-  leftArmSign.position.set(-0.62, 2.28, 0);
-  leftArmSign.rotation.y = 0.28;
-  forkPost.add(leftArmSign);
-
-  const rightArmSign = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 0.08), cedarMat);
-  rightArmSign.position.set(0.62, 1.92, 0);
-  rightArmSign.rotation.y = -0.28;
-  forkPost.add(rightArmSign);
-
-  const postLantern = new THREE.Mesh(
-    new THREE.SphereGeometry(0.18, 12, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffd584 })
-  );
-  postLantern.position.y = 2.86;
-  forkPost.add(postLantern);
-  group.add(forkPost);
-
-  // Helper to build a curved flagstone / timber stepping road with lantern posts
+  // Helper to build a curved flagstone / timber stepping road with low unobstructed stone garden bollards
   const buildCurvedPath = (
     curve: THREE.CatmullRomCurve3,
     isWarmChapel: boolean
@@ -387,72 +616,59 @@ export function buildCrossroadsHub(
       group.add(slab);
     }
 
-    // Lantern posts lining the edges of the pathway
+    // Low, crisp architectural garden lantern bollards (0.95m tall) so buildings & pond are never blocked
     const lanternMat = new THREE.MeshBasicMaterial({
-      color: isWarmChapel ? 0xffcf70 : 0x8ef2d8,
+      color: isWarmChapel ? 0xffd278 : 0x8ef2d8,
     });
-    const postPositions: THREE.Vector3[] = [];
-    for (let i = 3; i < steps - 1; i += 4) {
+    for (let i = 4; i < steps - 2; i += 5) {
       const t = i / steps;
       const pt = curve.getPoint(t);
       const tan = curve.getTangent(t);
       const perp = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
       for (const side of [-1, 1]) {
-        const px = pt.x + perp.x * side * 1.95;
-        const pz = pt.z + perp.z * side * 1.95;
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 2.2, 8), cedarMat);
-        pole.position.set(px, 1.1, pz);
-        pole.castShadow = true;
+        const px = pt.x + perp.x * side * 2.35;
+        const pz = pt.z + perp.z * side * 2.35;
+        // Skip any bollard that would encroach on the Central Plaza, Koi Pond, or La Vang Promenade junction
+        if (Math.hypot(px, pz - 7.6) < 5.3) continue;
+        if (Math.hypot(px - HUB_POND_CONFIG.centerX, pz - HUB_POND_CONFIG.centerZ) < 6.0) continue;
+        if (
+          isWarmChapel &&
+          px < -6.2 &&
+          px > -13.5 &&
+          Math.abs(pz - (-0.4 + ((px + 7.6) / -11.6) * 4.0)) < 2.8
+        ) {
+          continue;
+        }
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.18, 6), warmStoneMat);
+        base.position.set(px, 0.09, pz);
+        group.add(base);
+
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.78, 8), cedarMat);
+        pole.position.set(px, 0.56, pz);
+        pole.castShadow = !isMobile;
         group.add(pole);
 
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 6), warmStoneMat);
-        cap.position.set(px, 2.28, pz);
-        group.add(cap);
-
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), lanternMat);
-        bulb.position.set(px, 2.08, pz);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), lanternMat);
+        bulb.position.set(px, 0.98, pz);
         group.add(bulb);
+
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.12, 6), warmStoneMat);
+        cap.position.set(px, 1.12, pz);
+        group.add(cap);
 
         const halo = new THREE.Sprite(
           new THREE.SpriteMaterial({
             map: textures.glowSprite,
             color: isWarmChapel ? 0xf59e0b : 0x5eead4,
             transparent: true,
-            opacity: 0.52,
+            opacity: 0.34,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
         );
-        halo.position.set(px, 2.08, pz);
-        halo.scale.set(1.4, 1.4, 1);
+        halo.position.set(px, 0.98, pz);
+        halo.scale.set(0.95, 0.95, 1);
         group.add(halo);
-        if (side === 1) postPositions.push(new THREE.Vector3(px, 2.15, pz));
-      }
-    }
-
-    // Overhead glowing fairy-light catenary garlands on the Recreation path
-    if (!isWarmChapel && postPositions.length >= 2) {
-      for (let i = 0; i < postPositions.length - 1; i++) {
-        const a = postPositions[i];
-        const b = postPositions[i + 1];
-        const mid = a.clone().lerp(b, 0.5);
-        mid.y -= 0.42;
-        const wireCurve = new THREE.CatmullRomCurve3([a, mid, b]);
-        group.add(
-          new THREE.Mesh(
-            new THREE.TubeGeometry(wireCurve, 12, 0.015, 6, false),
-            new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.9 })
-          )
-        );
-        for (let k = 1; k <= 4; k++) {
-          const gp = wireCurve.getPoint(k / 5);
-          const fairy = new THREE.Mesh(
-            new THREE.SphereGeometry(0.06, 8, 8),
-            new THREE.MeshBasicMaterial({ color: k % 2 === 0 ? 0xfde68a : 0x7dd3fc })
-          );
-          fairy.position.copy(gp);
-          group.add(fairy);
-        }
       }
     }
   };
@@ -481,37 +697,37 @@ export function buildCrossroadsHub(
   chapelGroup.position.copy(chapelPos);
   chapelGroup.rotation.y = 0.56;
 
-  // Bright, radiant limestone, cream marble & warm gold exterior palette
+  // Harmonized warm twilight travertine, weathered limestone & deep indigo-slate roof palette
   const brightChurchStoneMat = new THREE.MeshStandardMaterial({
-    color: 0xf6efe4,
+    color: 0xc8b398,
     map: textures.stoneAlbedo,
     bumpMap: textures.stoneBump,
-    bumpScale: 0.018,
-    roughness: 0.56,
-    metalness: 0.05,
+    bumpScale: 0.024,
+    roughness: 0.68,
+    metalness: 0.04,
   });
   const brightChurchTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xfffaf0,
-    roughness: 0.36,
-    metalness: 0.08,
+    color: 0xddccb4,
+    roughness: 0.52,
+    metalness: 0.06,
   });
   const brightChurchRoofMat = new THREE.MeshStandardMaterial({
-    color: 0x647896,
-    roughness: 0.48,
-    metalness: 0.16,
+    color: 0x363242,
+    roughness: 0.52,
+    metalness: 0.22,
   });
   const stainedExteriorMat = new THREE.MeshStandardMaterial({
-    color: 0xfff3c4,
-    emissive: 0xffd269,
-    emissiveIntensity: 1.15,
-    roughness: 0.2,
+    color: 0xffdf90,
+    emissive: 0xe69524,
+    emissiveIntensity: 1.05,
+    roughness: 0.22,
   });
   const radiantCrossMat = new THREE.MeshStandardMaterial({
-    color: 0xfff5cc,
-    emissive: 0xffcf4d,
-    emissiveIntensity: 1.85,
-    roughness: 0.12,
-    metalness: 0.94,
+    color: 0xffe69c,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.55,
+    roughness: 0.16,
+    metalness: 0.92,
   });
 
   // Grand 3-step cream marble ceremonial terrace extending along the elongated basilica
@@ -532,31 +748,31 @@ export function buildCrossroadsHub(
 
   // Elongated Luminous Main Basilica Nave (11.6m long!)
   const chapelBody = new THREE.Mesh(
-    new THREE.BoxGeometry(6.6, 6.2, 11.6),
+    new THREE.BoxGeometry(6.6, 6.8, 11.6),
     brightChurchStoneMat
   );
-  chapelBody.position.set(0, 3.4, -3.6);
+  chapelBody.position.set(0, 3.7, -3.6);
   chapelBody.castShadow = !isMobile;
   chapelBody.receiveShadow = true;
   chapelGroup.add(chapelBody);
 
   // Semicircular Rear Apse Rotunda & Conical Dome extending the church silhouette even further
   const rearApse = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.75, 2.85, 5.4, isMobile ? 12 : 20),
+    new THREE.CylinderGeometry(2.75, 2.85, 5.8, isMobile ? 12 : 20),
     brightChurchStoneMat
   );
-  rearApse.position.set(0, 3.0, -9.4);
+  rearApse.position.set(0, 3.2, -9.4);
   chapelGroup.add(rearApse);
 
   const rearApseDome = new THREE.Mesh(
     new THREE.ConeGeometry(3.0, 2.1, isMobile ? 12 : 20),
     brightChurchRoofMat
   );
-  rearApseDome.position.set(0, 6.72, -9.4);
+  rearApseDome.position.set(0, 7.12, -9.4);
   chapelGroup.add(rearApseDome);
 
   // Side Nave Aisles & Sculpted Gothic Buttresses with Luminous Arched Stained-Glass Windows
-  const buttressGeo = new THREE.BoxGeometry(0.42, 6.45, 0.56);
+  const buttressGeo = new THREE.BoxGeometry(0.42, 7.0, 0.56);
   const sideWinGeo = new THREE.PlaneGeometry(0.95, 2.65);
   const sideArchGeo = new THREE.CircleGeometry(0.475, 10, 0, Math.PI);
   const naveWindowZs = [0.4, -2.2, -4.8, -7.4];
@@ -573,7 +789,7 @@ export function buildCrossroadsHub(
     // Buttress pilasters along the long nave
     for (const bz of [1.8, -0.9, -3.5, -6.1, -8.7]) {
       const pilaster = new THREE.Mesh(buttressGeo, brightChurchTrimMat);
-      pilaster.position.set(side * 3.36, 3.5, bz);
+      pilaster.position.set(side * 3.36, 3.8, bz);
       chapelGroup.add(pilaster);
     }
 
@@ -591,23 +807,23 @@ export function buildCrossroadsHub(
     }
   }
 
-  // Soaring Pitched Cathedral Gable Roof (spanning full 12.2m length!) with Gilded Roof Ridge
+  // Soaring Pitched Cathedral Gable Roof cleanly seated above the Rose Window (zero front overhang clipping)
   const roofShape = new THREE.Shape();
   roofShape.moveTo(-3.9, 0);
   roofShape.lineTo(0, 3.35);
   roofShape.lineTo(3.9, 0);
   roofShape.closePath();
   const chapelRoof = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(roofShape, { depth: 12.2, bevelEnabled: false }),
+    new THREE.ExtrudeGeometry(roofShape, { depth: 11.95, bevelEnabled: false }),
     brightChurchRoofMat
   );
-  chapelRoof.position.set(0, 6.45, -9.7);
+  chapelRoof.position.set(0, 7.05, -9.7);
   chapelRoof.castShadow = !isMobile;
   chapelGroup.add(chapelRoof);
 
   // Gilded roof spine trim & front gable gold cornice
-  const roofRidge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 12.25), goldMat);
-  roofRidge.position.set(0, 9.85, -3.6);
+  const roofRidge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 12.0), goldMat);
+  roofRidge.position.set(0, 10.45, -3.72);
   chapelGroup.add(roofRidge);
 
   // Twin Graceful Front Gothic Bell Turrets Flanking the Bright Ivory Facade
@@ -645,46 +861,54 @@ export function buildCrossroadsHub(
 
   // Central Gable Spire + Brilliant Radiant Golden Cross Crowning the Basilica
   const spireBase = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.35, 0.9), brightChurchTrimMat);
-  spireBase.position.set(0, 10.1, 2.15);
+  spireBase.position.set(0, 10.7, 2.0);
   chapelGroup.add(spireBase);
 
   const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.35, 0.24), radiantCrossMat);
-  crossV.position.set(0, 11.9, 2.15);
+  crossV.position.set(0, 12.5, 2.0);
   chapelGroup.add(crossV);
   const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.24, 0.24), radiantCrossMat);
-  crossH.position.set(0, 12.3, 2.15);
+  crossH.position.set(0, 12.9, 2.0);
   chapelGroup.add(crossH);
 
   const crossHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: textures.glowSprite,
-      color: 0xffe694,
+      color: 0xffdf85,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
-  crossHalo.scale.set(4.8, 4.8, 1);
-  crossHalo.position.set(0, 12.22, 2.2);
+  crossHalo.scale.set(3.6, 3.6, 1);
+  crossHalo.position.set(0, 12.82, 2.06);
   chapelGroup.add(crossHalo);
 
-  // Grand Luminous Stained-Glass Rose Window & Golden Rim above the Entrance Portico
+  // Grand Luminous Stained-Glass Rose Window & Sculpted Stone Medallion — 100% clear of roof & portico!
+  const roseStoneSurround = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.2, 1.2, 0.16, 32),
+    brightChurchTrimMat
+  );
+  roseStoneSurround.rotation.x = Math.PI / 2;
+  roseStoneSurround.position.set(0, 5.76, 2.25);
+  chapelGroup.add(roseStoneSurround);
+
   const chapelRose = new THREE.Mesh(
-    new THREE.CircleGeometry(1.22, 32),
+    new THREE.CircleGeometry(1.06, 32),
     new THREE.MeshBasicMaterial({ map: textures.roseWindowAlbedo })
   );
-  chapelRose.position.set(0, 5.75, 2.24);
+  chapelRose.position.set(0, 5.76, 2.34);
   chapelGroup.add(chapelRose);
 
-  const roseOuterRing = new THREE.Mesh(new THREE.TorusGeometry(1.26, 0.08, 8, 32), goldMat);
-  roseOuterRing.position.set(0, 5.75, 2.24);
+  const roseOuterRing = new THREE.Mesh(new THREE.TorusGeometry(1.11, 0.08, 10, 36), goldMat);
+  roseOuterRing.position.set(0, 5.76, 2.34);
   chapelGroup.add(roseOuterRing);
 
   // Warm Radiant Golden Open Sanctuary Portal Doorway & Pointed Arch Pediment
   const doorwayGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.35, 3.45),
-    new THREE.MeshBasicMaterial({ color: 0xfff0be })
+    new THREE.MeshBasicMaterial({ color: 0xffe09c })
   );
   doorwayGlow.position.set(0, 2.02, 2.23);
   chapelGroup.add(doorwayGlow);
@@ -710,24 +934,32 @@ export function buildCrossroadsHub(
   porticoLintel.position.set(0, 4.28, 2.48);
   chapelGroup.add(porticoLintel);
 
-  // Warm Christmas wreath welcoming visitors above the Basilica doorway
-  const chapelWreath = buildChristmasWreath(0.48);
-  chapelWreath.position.set(0, 4.28, 2.98);
+  // Warm Christmas wreath + festive evergreen fairy-light garland welcoming visitors on the exterior Basilica portico
+  const chapelWreath = buildChristmasWreath(0.36);
+  chapelWreath.position.set(0, 4.18, 2.98);
   chapelGroup.add(chapelWreath);
 
-  const chapelLight = new THREE.PointLight(0xffe09c, 12.8, 26, 1.35);
-  chapelLight.position.set(0, 4.2, 4.2);
+  const leftPorticoSwag = buildFestiveGarlandSwag(1.85, 0.24, 12);
+  leftPorticoSwag.position.set(-1.35, 4.18, 2.95);
+  chapelGroup.add(leftPorticoSwag);
+  const rightPorticoSwag = buildFestiveGarlandSwag(1.85, 0.24, 12);
+  rightPorticoSwag.position.set(1.35, 4.18, 2.95);
+  chapelGroup.add(rightPorticoSwag);
+
+  const chapelLight = new THREE.PointLight(0xffcf7a, 7.8, 24, 1.45);
+  chapelLight.position.set(0, 4.0, 4.2);
   chapelGroup.add(chapelLight);
   group.add(chapelGroup);
 
-  // Large, crystal-clear NHÀ THỜ signboard positioned cleanly in open air above the chapel entrance
+  // Crisp NHÀ THỜ signboard elevated high above the basilica roof — zero occlusion of rose window, cross, or entrance!
   const chapelSign = createSignboardSprite(
     'NHÀ THỜ',
     'Cầu nguyện một mình',
     '#FBBF24',
-    'rgba(245, 158, 11, 0.55)'
+    'rgba(245, 158, 11, 0.48)',
+    maxAniso
   );
-  chapelSign.position.set(-9.4, 5.2, -3.5);
+  chapelSign.position.set(-11.0, 15.0, -6.1);
   group.add(chapelSign);
 
   // Chapel Portal Trigger Ring & Click Proxy (covers elongated basilica + large signboard)
@@ -822,24 +1054,33 @@ export function buildCrossroadsHub(
     recGroup.add(lan);
   }
 
-  // Cozy Christmas wreath above the Recreation Pavilion doorway
-  const recWreath = buildChristmasWreath(0.46);
+  // Cozy Christmas wreath + twinkling evergreen garlands draped around the Recreation Pavilion eaves
+  const recWreath = buildChristmasWreath(0.48);
   recWreath.position.set(0, 3.38, 2.52);
   recGroup.add(recWreath);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const swag = buildFestiveGarlandSwag(2.4, 0.26, 10);
+    swag.position.set(Math.sin(a) * 3.55, 3.85, Math.cos(a) * 3.55);
+    swag.rotation.y = a;
+    recGroup.add(swag);
+  }
 
   const recLight = new THREE.PointLight(0x6ee7d8, 6.8, 18, 1.5);
   recLight.position.set(0, 2.8, 3.2);
   recGroup.add(recLight);
   group.add(recGroup);
 
-  // Large, crystal-clear KHU VUI CHƠI signboard positioned cleanly in open air above the pavilion entrance
+  // Crisp KHU VUI CHƠI signboard elevated cleanly above the pavilion roof apex — zero overlap!
   const recSign = createSignboardSprite(
     'KHU VUI CHƠI',
     'Sảnh chờ & giải trí',
     '#5EEAD4',
-    'rgba(45, 212, 191, 0.52)'
+    'rgba(45, 212, 191, 0.48)',
+    maxAniso
   );
-  recSign.position.set(9.4, 4.45, -3.6);
+  recSign.position.set(11.3, 8.35, -6.5);
   group.add(recSign);
 
   const recPortalPos = new THREE.Vector3(10.1, 0, -5.0);
@@ -957,6 +1198,8 @@ export function buildCrossroadsHub(
   const ffMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uNightFactor: { value: dayNight.nightFactor },
       uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
     },
     vertexShader: `
@@ -973,19 +1216,28 @@ export function buildCrossroadsHub(
         p.z += sin(uTime * 0.32 + aSeed * 18.0) * 0.55;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = (20.0 + aSeed * 20.0) * uPixelRatio / max(1.0, -mv.z);
-        vAlpha = 0.3 + 0.7 * (0.5 + 0.5 * sin(uTime * (1.8 + aSeed * 1.4) + aSeed * 30.0));
+        gl_PointSize = (18.0 + aSeed * 18.0) * uPixelRatio / max(1.0, -mv.z);
+        vAlpha = 0.28 + 0.72 * (0.5 + 0.5 * sin(uTime * (1.8 + aSeed * 1.6) + aSeed * 30.0));
       }
     `,
     fragmentShader: `
+      uniform float uOpacity;
+      uniform float uNightFactor;
       varying float vAlpha;
       varying float vSeed;
       void main() {
-        float d = length(gl_PointCoord - vec2(0.5));
+        vec2 uv = gl_PointCoord - vec2(0.5);
+        float d = length(uv);
         if (d > 0.5) discard;
         float glow = pow(1.0 - d * 2.0, 2.2);
-        vec3 col = mix(vec3(1.0, 0.82, 0.38), vec3(0.55, 0.96, 0.85), step(0.58, vSeed));
-        gl_FragColor = vec4(col, glow * vAlpha * 0.88);
+        // Subtle 4-point sparkle glint
+        float star = exp(-abs(uv.x) * 16.0) * exp(-abs(uv.y) * 5.0)
+                   + exp(-abs(uv.y) * 16.0) * exp(-abs(uv.x) * 5.0);
+        vec3 dayCol = mix(vec3(1.0, 0.94, 0.72), vec3(1.0, 0.99, 0.92), step(0.5, vSeed));
+        vec3 nightCol = mix(vec3(1.0, 0.82, 0.38), vec3(0.55, 0.96, 0.85), step(0.58, vSeed));
+        vec3 col = mix(dayCol, nightCol, uNightFactor);
+        float strength = mix(0.46, 0.9, uNightFactor);
+        gl_FragColor = vec4(col, clamp(glow + star * 0.35, 0.0, 1.0) * vAlpha * strength * uOpacity);
       }
     `,
     transparent: true,
@@ -996,26 +1248,34 @@ export function buildCrossroadsHub(
   fireflies.frustumCulled = false;
   group.add(fireflies);
 
-  // --- 8. Warm/Cool Atmospheric Lighting Rig (Mobile-optimized light budget) ---
-  group.add(new THREE.HemisphereLight(0x8899d6, 0x2b2019, isMobile ? 1.08 : 0.92));
-  const moonKey = new THREE.DirectionalLight(0xffd7a8, isMobile ? 1.6 : 1.45);
-  moonKey.position.set(12, 22, 16);
-  moonKey.castShadow = !isMobile;
-  if (!isMobile) {
-    moonKey.shadow.mapSize.set(1024, 1024);
-    moonKey.shadow.camera.near = 2;
-    moonKey.shadow.camera.far = 55;
-    moonKey.shadow.camera.left = -28;
-    moonKey.shadow.camera.right = 22;
-    moonKey.shadow.camera.top = 22;
-    moonKey.shadow.camera.bottom = -22;
-    moonKey.shadow.bias = -0.0005;
-    moonKey.shadow.normalBias = 0.025;
-  }
-  group.add(moonKey);
+  // --- 8. Real-Time Dynamic Solar / Lunar Atmospheric Lighting Rig ---
+  const hemiLight = new THREE.HemisphereLight(
+    dayNight.hemiSkyColor,
+    dayNight.hemiGroundColor,
+    dayNight.hemiIntensity
+  );
+  group.add(hemiLight);
 
+  const solarKey = new THREE.DirectionalLight(dayNight.keyColor, dayNight.keyIntensity);
+  solarKey.position.copy(dayNight.keyPosition);
+  solarKey.castShadow = !isMobile;
   if (!isMobile) {
-    const plazaLamp = new THREE.PointLight(0xffb454, 4.2, 16, 1.5);
+    solarKey.shadow.mapSize.set(1024, 1024);
+    solarKey.shadow.radius = 3;
+    solarKey.shadow.camera.near = 2;
+    solarKey.shadow.camera.far = 70;
+    solarKey.shadow.camera.left = -28;
+    solarKey.shadow.camera.right = 24;
+    solarKey.shadow.camera.top = 24;
+    solarKey.shadow.camera.bottom = -24;
+    solarKey.shadow.bias = -0.0005;
+    solarKey.shadow.normalBias = 0.024;
+  }
+  group.add(solarKey);
+
+  let plazaLamp: THREE.PointLight | null = null;
+  if (!isMobile) {
+    plazaLamp = new THREE.PointLight(0xffb454, 4.2, 16, 1.5);
     plazaLamp.position.set(0, 3.6, 5.8);
     group.add(plazaLamp);
   }
@@ -1047,7 +1307,7 @@ export function buildCrossroadsHub(
     },
   ];
 
-  // Strict solid collision barriers (player can admire the pond right from the rim but NEVER walk into water)
+  // Strict solid collision barriers — strictly outside all roads and direct walk corridors
   const obstacles: HubCircleObstacle[] = [
     {
       x: HUB_POND_CONFIG.centerX,
@@ -1055,22 +1315,29 @@ export function buildCrossroadsHub(
       radius: HUB_POND_CONFIG.collisionRadius,
       isPond: true,
     },
-    { x: 0, z: 2.2, radius: 0.45 }, // Center wooden signpost
-    { x: 8.4, z: 6.0, radius: 1.05 }, // Stone campfire pit
-    { x: -6.4, z: 7.4, radius: 1.35 }, // Left front Christmas tree
-    { x: 6.4, z: 7.4, radius: 1.35 }, // Right front Christmas tree
-    { x: -5.2, z: -9.8, radius: 1.75 }, // Left back Christmas tree
-    { x: 5.2, z: -9.8, radius: 1.75 }, // Right back Christmas tree
+    { x: 8.8, z: 6.2, radius: 1.05 }, // Stone campfire pit
+    { x: -9.2, z: 11.4, radius: 1.45 }, // Illuminated Snowman Family (clear of La Vang corridor!)
+    { x: 9.6, z: 11.2, radius: 1.85 }, // Illuminated Reindeer & Gift Sleigh
+    { x: -12.2, z: 11.8, radius: 1.35 }, // Left outer front Christmas tree
+    { x: 12.2, z: 11.8, radius: 1.35 }, // Right outer front Christmas tree
+    { x: -6.2, z: -12.8, radius: 1.8 }, // Left grand rear Christmas tree
+    { x: 6.2, z: -12.8, radius: 1.8 }, // Right grand rear Christmas tree
     ...laVangShrine.obstacles, // Linh Đài Dais, Historic Bell Tower, Ancient Banyan Trunk
   ];
 
-  return {
+  const fog = new THREE.FogExp2(dayNight.fogColor.getHex(), dayNight.fogDensity);
+  const backgroundColor = dayNight.bgColor.clone();
+  let lastClockSyncSec = -10;
+
+  const hubInstance: CrossroadsHubInstance = {
     group,
-    fog: new THREE.FogExp2(0x161724, 0.0115),
-    backgroundColor: new THREE.Color(0x161724),
-    exposure: 1.18,
+    fog,
+    backgroundColor,
+    exposure: dayNight.exposure,
+    environmentIntensity: dayNight.environmentIntensity,
+    nightFactor: dayNight.nightFactor,
     spawnPosition: new THREE.Vector3(0, 0, 8.6),
-    spawnYaw: Math.PI, // Facing forward (-Z) toward the two diverging pathways & Hòn Non Bộ pond
+    spawnYaw: Math.PI, // Facing forward (-Z) toward the Koi Pond with Saint Joseph & diverging paths
     walkBounds: {
       minX: -34.5,
       maxX: 16.5,
@@ -1083,21 +1350,83 @@ export function buildCrossroadsHub(
     clickablePortals: [chapelHitProxy, recHitProxy],
     grottoSeats: allHubStoneSeats,
     clickableGrottoBenches: allClickableBenches,
-    clickablePets: courtyardPets.clickablePets,
     laVangWalkTarget: laVangShrine.walkTarget,
     laVangZone: {
       center: laVangShrine.plazaCenter,
       radius: laVangShrine.zoneRadius,
       statueLookAt: laVangShrine.statueLookAt,
     },
-    interactWithPet: courtyardPets.interactWithPet,
     update: (elapsed: number, delta: number, playerPos: THREE.Vector3) => {
+      // Refresh real local clock atmosphere once every 2 seconds (smooth, zero overhead)
+      if (elapsed - lastClockSyncSec >= 2.0 || lastClockSyncSec < 0) {
+        lastClockSyncSec = elapsed;
+        updateDayNightState(dayNight, new Date());
+
+        skyMat.uniforms.uZenith.value.copy(dayNight.zenithColor);
+        skyMat.uniforms.uMid.value.copy(dayNight.midColor);
+        skyMat.uniforms.uHorizon.value.copy(dayNight.horizonColor);
+        skyMat.uniforms.uSunGlow.value.copy(dayNight.sunGlowColor);
+        skyMat.uniforms.uSunDir.value.copy(dayNight.sunDirection);
+        skyMat.uniforms.uGlowStrength.value = dayNight.glowStrength;
+        skyMat.uniforms.uNightFactor.value = dayNight.nightFactor;
+
+        sunMesh.position.copy(dayNight.sunPosition);
+        sunHalo.position.copy(dayNight.sunPosition);
+        sunMesh.visible = dayNight.sunOpacity > 0.02;
+        sunHalo.visible = dayNight.sunOpacity > 0.02;
+        sunMat.opacity = dayNight.sunOpacity;
+        sunHaloMat.opacity = dayNight.sunOpacity * 0.68;
+
+        moonMesh.position.copy(dayNight.moonPosition);
+        moonHalo.position.copy(dayNight.moonPosition);
+        moonMesh.visible = dayNight.moonOpacity > 0.02;
+        moonHalo.visible = dayNight.moonOpacity > 0.02;
+        moonMat.opacity = dayNight.moonOpacity;
+        moonHaloMat.opacity = dayNight.moonOpacity * 0.36;
+
+        starMat.uniforms.uOpacity.value = dayNight.starOpacity;
+        stars.visible = dayNight.starOpacity > 0.02;
+
+        ffMat.uniforms.uNightFactor.value = dayNight.nightFactor;
+        ffMat.uniforms.uOpacity.value = 0.55 + dayNight.fireflyOpacity * 0.45;
+        fireflies.visible = true;
+
+        hemiLight.color.copy(dayNight.hemiSkyColor);
+        hemiLight.groundColor.copy(dayNight.hemiGroundColor);
+        hemiLight.intensity = dayNight.hemiIntensity * (isMobile ? 1.08 : 1.0);
+
+        solarKey.color.copy(dayNight.keyColor);
+        solarKey.intensity = dayNight.keyIntensity * (isMobile ? 1.06 : 1.0);
+        solarKey.position.copy(dayNight.keyPosition);
+
+        fog.color.copy(dayNight.fogColor);
+        fog.density = dayNight.fogDensity;
+        backgroundColor.copy(dayNight.bgColor);
+        hillMat.color.copy(hillDayColor).lerp(hillNightColor, dayNight.nightFactor);
+
+        hubInstance.exposure = dayNight.exposure;
+        hubInstance.environmentIntensity = dayNight.environmentIntensity;
+        hubInstance.nightFactor = dayNight.nightFactor;
+
+        if (plazaLamp) {
+          plazaLamp.intensity = 0.6 + dayNight.nightFactor * 4.2;
+        }
+        stainedExteriorMat.emissiveIntensity = 0.25 + dayNight.nightFactor * 0.9;
+        (crossHalo.material as THREE.SpriteMaterial).opacity =
+          0.25 + dayNight.nightFactor * 0.52;
+      }
+
+      const nf = dayNight.nightFactor;
+      skyMat.uniforms.uTime.value = elapsed;
+      starMat.uniforms.uTime.value = elapsed;
+      grassWindUniform.value = elapsed;
       ffMat.uniforms.uTime.value = elapsed;
-      hubChristmas.update(elapsed);
-      koiPond.update(elapsed, delta);
-      courtyardPets.update(elapsed, delta, playerPos);
+      hubChristmas.update(elapsed, nf);
+      koiPond.update(elapsed, delta, nf);
+      courtyardPets.update(elapsed, delta);
       chillGarden.update(elapsed, delta);
       laVangShrine.update(elapsed);
+
       portals.forEach((p, idx) => {
         const dist = Math.hypot(playerPos.x - p.position.x, playerPos.z - p.position.z);
         const nearBoost = THREE.MathUtils.clamp(1 - dist / 6.5, 0, 1);
@@ -1105,8 +1434,10 @@ export function buildCrossroadsHub(
         p.ringMat.opacity = 0.42 + pulse * 0.22 + nearBoost * 0.34;
         const sc = 1.0 + pulse * 0.06 + nearBoost * 0.14;
         p.ringMesh.scale.setScalar(sc);
-        p.beaconLight.intensity = 6.6 + pulse * 1.2 + nearBoost * 3.0;
+        p.beaconLight.intensity = (1.8 + nf * 5.2) + pulse * 0.75 + nearBoost * 1.8;
       });
     },
   };
+
+  return hubInstance;
 }

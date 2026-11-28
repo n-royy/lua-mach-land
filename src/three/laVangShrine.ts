@@ -147,19 +147,22 @@ function createLaVangSignSprite(): THREE.Sprite {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
 
   const sprite = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
       fog: false,
     })
   );
-  sprite.scale.set(8.4, 2.55, 1);
-  sprite.renderOrder = 52;
+  sprite.scale.set(6.2, 1.85, 1);
+  sprite.renderOrder = 20;
   return sprite;
 }
 
@@ -311,13 +314,13 @@ export function buildLaVangShrine(
   const bollardLampGeo = new THREE.SphereGeometry(0.14, 8, 8);
   const bollardLampMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0 });
   const bollardCapGeo = new THREE.ConeGeometry(0.24, 0.16, 6);
-  for (const t of [0.22, 0.54, 0.84]) {
+  for (const t of [0.34, 0.62, 0.88]) {
     const pt = promenadeCurve.getPoint(t);
     const tan = promenadeCurve.getTangent(t);
     const perp = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
     for (const side of [-1, 1]) {
-      const lx = pt.x + perp.x * side * 1.75;
-      const lz = pt.z + perp.z * side * 1.75;
+      const lx = pt.x + perp.x * side * 2.15;
+      const lz = pt.z + perp.z * side * 2.15;
       const pole = new THREE.Mesh(bollardPoleGeo, darkGraniteMat);
       pole.position.set(lx, 0.575, lz);
       root.add(pole);
@@ -393,8 +396,8 @@ export function buildLaVangShrine(
     const a = -Math.PI * 0.85 + (i / (balusterCount - 1)) * (Math.PI * 1.7);
     const bx = Math.sin(a) * 8.95;
     const bz = 1.8 - Math.cos(a) * 8.95;
-    // Skip right where the entrance promenade connects (front +Z)
-    if (bz > 8.6 && Math.abs(bx) < 3.6) continue;
+    // Skip wide front entrance sector so zero pillars ever stand on the incoming pilgrimage promenade
+    if (bz > 7.2 && Math.abs(bx) < 5.6) continue;
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.05, 0.32), creamMarbleMat);
     post.position.set(bx, 0.62, bz);
     shrine.add(post);
@@ -979,7 +982,7 @@ export function buildLaVangShrine(
 
   // 2 Additional Scenic Granite Stone Benches Resting Outside the Promenade Edges
   const promenadeBenches: { x: number; z: number; rotY: number; look: THREE.Vector3 }[] = [
-    { x: -13.2, z: 4.25, rotY: 0.28, look: new THREE.Vector3(-12.2, 1.2, 0.5) },
+    { x: -13.2, z: 4.95, rotY: 0.28, look: new THREE.Vector3(-12.2, 1.2, 0.5) },
     { x: -16.8, z: 0.35, rotY: -2.75, look: new THREE.Vector3(-16.0, 1.2, 3.5) },
   ];
   promenadeBenches.forEach((pb) => {

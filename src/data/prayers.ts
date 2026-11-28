@@ -1,6 +1,7 @@
 import type {
   AccentColorId,
   BodyScaleId,
+  CharacterGender,
   HairColorId,
   HairStyleId,
   OutfitStyleId,
@@ -562,13 +563,195 @@ export const PRAYER_SUGGESTIONS: string[] = [
   'Praying for peace, clarity, and gentle rest tonight',
 ];
 
+export type OutfitStyleCategoryId = 'elegant' | 'street' | 'traditional' | 'winter';
+
+export interface CharacterGenderOption {
+  id: CharacterGender;
+  label: string;
+  subtitle: string;
+}
+
+export const CHARACTER_GENDERS: CharacterGenderOption[] = [
+  { id: 'male', label: 'Nhân vật Nam', subtitle: 'Dáng mạnh mẽ · Đồ lịch lãm & năng động' },
+  { id: 'female', label: 'Nhân vật Nữ', subtitle: 'Dáng thanh thoát · Váy, áo dài & cá tính' },
+];
+
+export interface OutfitCategoryOption {
+  id: OutfitStyleCategoryId;
+  label: string;
+  shortDesc: string;
+}
+
+export const OUTFIT_STYLE_CATEGORIES: OutfitCategoryOption[] = [
+  { id: 'elegant', label: 'Thanh lịch', shortDesc: 'Lịch lãm · Dự tiệc & công sở' },
+  { id: 'street', label: 'Năng động', shortDesc: 'Đường phố · Trẻ trung cá tính' },
+  { id: 'traditional', label: 'Truyền thống', shortDesc: 'Áo dài & tĩnh tâm trang trọng' },
+  { id: 'winter', label: 'Thu Đông', shortDesc: 'Áo khoác dạ, len & khăn choàng' },
+];
+
+export interface GenderOutfitOption {
+  id: OutfitStyleId;
+  gender: CharacterGender;
+  category: OutfitStyleCategoryId;
+  label: string;
+  desc: string;
+}
+
+export const OUTFIT_STYLES: GenderOutfitOption[] = [
+  // ---- MALE OUTFITS (2 per style category) ----
+  {
+    id: 'm_suit',
+    gender: 'male',
+    category: 'elegant',
+    label: 'Vest Lịch Lãm',
+    desc: 'Áo vest ve cổ sắc nét, sơ mi trắng, cà vạt điểm nhấn & quần tây',
+  },
+  {
+    id: 'm_shirt',
+    gender: 'male',
+    category: 'elegant',
+    label: 'Sơ Mi Công Sở',
+    desc: 'Áo sơ mi cổ bẻ gọn gàng, nẹp áo phối màu & quần âu tối giản',
+  },
+  {
+    id: 'm_street_hoodie',
+    gender: 'male',
+    category: 'street',
+    label: 'Hoodie & Jogger',
+    desc: 'Áo hoodie đường phố dây rút nổi bật, quần jogger & sneaker',
+  },
+  {
+    id: 'm_bomber',
+    gender: 'male',
+    category: 'street',
+    label: 'Khoác Bomber',
+    desc: 'Áo khoác bomber viền bo thể thao, áo thun trắng & quần jean',
+  },
+  {
+    id: 'm_aodai',
+    gender: 'male',
+    category: 'traditional',
+    label: 'Áo Dài Cách Tân',
+    desc: 'Áo dài nam cổ đứng trang trọng, vạt thẳng & quần âu sáng màu',
+  },
+  {
+    id: 'm_robe',
+    gender: 'male',
+    category: 'traditional',
+    label: 'Áo Choàng Tĩnh Tâm',
+    desc: 'Áo choàng dài truyền thống Taizé kèm dải khăn vai trang nghiêm',
+  },
+  {
+    id: 'm_trench',
+    gender: 'male',
+    category: 'winter',
+    label: 'Măng Tô & Khăn',
+    desc: 'Áo khoác măng tô dáng dài hai hàng khuy cùng khăn choàng ấm áp',
+  },
+  {
+    id: 'm_sweater',
+    gender: 'male',
+    category: 'winter',
+    label: 'Len Cổ Lọ & Khoác',
+    desc: 'Áo len cổ lọ ấm áp phối viền gile lịch sự cho ngày se lạnh',
+  },
+
+  // ---- FEMALE OUTFITS (2 per style category) ----
+  {
+    id: 'f_dress',
+    gender: 'female',
+    category: 'elegant',
+    label: 'Váy Midi Thanh Lịch',
+    desc: 'Đầm chữ A tôn eo dịu dàng, thắt lưng điểm nhấn & giày cao gót',
+  },
+  {
+    id: 'f_blazer',
+    gender: 'female',
+    category: 'elegant',
+    label: 'Blazer & Chân Váy',
+    desc: 'Áo blazer nữ dáng ôm phối áo lụa, nơ cổ & chân váy thanh lịch',
+  },
+  {
+    id: 'f_street_crop',
+    gender: 'female',
+    category: 'street',
+    label: 'Khoác Ngắn & Váy Xếp Ly',
+    desc: 'Áo khoác lửng trẻ trung, áo thun trắng, váy xếp ly & giày thể thao',
+  },
+  {
+    id: 'f_street_hoodie',
+    gender: 'female',
+    category: 'street',
+    label: 'Hoodie Oversize Nữ',
+    desc: 'Áo hoodie dáng rộng năng động phối dây rút & sneaker cá tính',
+  },
+  {
+    id: 'f_aodai',
+    gender: 'female',
+    category: 'traditional',
+    label: 'Áo Dài Lụa Duyên Dáng',
+    desc: 'Áo dài nữ ôm eo cổ cao, viền lụa mềm mại & quần ống rộng trắng ngà',
+  },
+  {
+    id: 'f_robe',
+    gender: 'female',
+    category: 'traditional',
+    label: 'Áo Choàng Tĩnh Tâm Nữ',
+    desc: 'Áo choàng cầu nguyện dáng thanh thoát với khăn choàng vai & nơ lụa',
+  },
+  {
+    id: 'f_coat_dress',
+    gender: 'female',
+    category: 'winter',
+    label: 'Khoác Dạ & Khăn Len',
+    desc: 'Áo khoác dạ thắt eo dáng xòe dịu dàng cùng khăn choàng mùa đông',
+  },
+  {
+    id: 'f_cardigan',
+    gender: 'female',
+    category: 'winter',
+    label: 'Cardigan & Váy Dài',
+    desc: 'Áo len cardigan cài khuy phối nơ cổ & chân váy dài ấm áp',
+  },
+];
+
+export function resolveNormalizedOutfit(
+  outfitStyle: OutfitStyleId | undefined,
+  gender: CharacterGender
+): OutfitStyleId {
+  if (!outfitStyle) return gender === 'female' ? 'f_dress' : 'm_suit';
+  // Legacy outfit mapping
+  if (outfitStyle === 'casual') return gender === 'female' ? 'f_blazer' : 'm_shirt';
+  if (outfitStyle === 'coat') return gender === 'female' ? 'f_coat_dress' : 'm_trench';
+  if (outfitStyle === 'aodai') return gender === 'female' ? 'f_aodai' : 'm_aodai';
+  if (outfitStyle === 'robe') return gender === 'female' ? 'f_robe' : 'm_robe';
+  return outfitStyle;
+}
+
+export function getOutfitsForGenderAndCategory(
+  gender: CharacterGender,
+  category: OutfitStyleCategoryId
+): GenderOutfitOption[] {
+  return OUTFIT_STYLES.filter((o) => o.gender === gender && o.category === category);
+}
+
+export function getOutfitCategory(
+  outfitStyle: OutfitStyleId | undefined,
+  gender: CharacterGender
+): OutfitStyleCategoryId {
+  const norm = resolveNormalizedOutfit(outfitStyle, gender);
+  return OUTFIT_STYLES.find((o) => o.id === norm)?.category ?? 'elegant';
+}
+
 export const ROBE_COLORS: { id: RobeColorId; label: string; hex: string }[] = [
-  { id: 'ivory', label: 'Trắng Ngà / Ivory', hex: '#EDE4D3' },
-  { id: 'indigo', label: 'Chàm Đêm / Indigo', hex: '#2D3A5F' },
-  { id: 'amber', label: 'Vàng Nến / Amber', hex: '#B46924' },
-  { id: 'forest', label: 'Xanh Thông / Forest', hex: '#284B3E' },
-  { id: 'burgundy', label: 'Đỏ Rượu / Burgundy', hex: '#6E2631' },
-  { id: 'slate', label: 'Xám Đá / Slate', hex: '#4B5563' },
+  { id: 'ivory', label: 'Trắng Ngà', hex: '#EDE4D3' },
+  { id: 'obsidian', label: 'Đen Huyền', hex: '#232833' },
+  { id: 'indigo', label: 'Xanh Chàm', hex: '#2D3A5F' },
+  { id: 'rose', label: 'Hồng Phấn', hex: '#C97B96' },
+  { id: 'amber', label: 'Vàng Nến', hex: '#B46924' },
+  { id: 'forest', label: 'Xanh Rêu', hex: '#284B3E' },
+  { id: 'burgundy', label: 'Đỏ Rượu', hex: '#6E2631' },
+  { id: 'slate', label: 'Xám Khói', hex: '#4B5563' },
 ];
 
 export const SKIN_TONES: { id: SkinToneId; label: string; hex: string }[] = [
@@ -587,13 +770,6 @@ export const HAIR_COLORS: { id: HairColorId; label: string; hex: string }[] = [
   { id: 'silver', label: 'Bạc ánh trăng', hex: '#C8CFD8' },
 ];
 
-export const OUTFIT_STYLES: { id: OutfitStyleId; label: string; desc: string }[] = [
-  { id: 'casual', label: 'Thường phục thanh lịch', desc: 'Áo sơ mi trang nhã & quần âu tối giản' },
-  { id: 'coat', label: 'Áo khoác ấm áp', desc: 'Áo khoác dáng dài cổ bẻ kèm khăn choàng' },
-  { id: 'aodai', label: 'Áo dài truyền thống', desc: 'Áo dài cổ cao thanh thoát với tà mềm mại' },
-  { id: 'robe', label: 'Áo choàng Taizé', desc: 'Áo choàng tĩnh tâm dài với dải khăn vai' },
-];
-
 export const ACCENT_COLORS: { id: AccentColorId; label: string; hex: string }[] = [
   { id: 'gold', label: 'Vàng ấm', hex: '#F59E0B' },
   { id: 'ivory', label: 'Trắng kem', hex: '#F5EFE2' },
@@ -609,19 +785,33 @@ export const BODY_SCALES: { id: BodyScaleId; label: string; scale: number }[] = 
   { id: 'tall', label: 'Cao ráo', scale: 1.07 },
 ];
 
-export const HAIR_STYLES: { id: HairStyleId; label: string }[] = [
-  { id: 'short', label: 'Tóc ngắn / Short' },
-  { id: 'parted', label: 'Rẽ ngôi / Parted' },
-  { id: 'long', label: 'Tóc dài / Long' },
-  { id: 'bun', label: 'Búi gọn / Bun' },
-  { id: 'hooded', label: 'Mũ trùm / Hooded' },
+export interface GenderHairOption {
+  id: HairStyleId;
+  label: string;
+  genders: CharacterGender[];
+}
+
+export const HAIR_STYLES: GenderHairOption[] = [
+  { id: 'short', label: 'Tóc ngắn gọn', genders: ['male'] },
+  { id: 'parted', label: 'Rẽ ngôi Hàn', genders: ['male'] },
+  { id: 'undercut', label: 'Undercut vuốt', genders: ['male'] },
+  { id: 'long', label: 'Tóc dài mượt', genders: ['male', 'female'] },
+  { id: 'hooded', label: 'Mũ trùm', genders: ['male'] },
+  { id: 'wavy', label: 'Xoăn sóng', genders: ['female'] },
+  { id: 'ponytail', label: 'Đuôi ngựa', genders: ['female'] },
+  { id: 'bun', label: 'Búi thanh lịch', genders: ['female'] },
+  { id: 'bob', label: 'Tóc bob ngắn', genders: ['female'] },
 ];
 
+export function getHairStylesForGender(gender: CharacterGender): GenderHairOption[] {
+  return HAIR_STYLES.filter((h) => h.genders.includes(gender));
+}
+
 export const POSTURE_OPTIONS: { id: PrayerPostureId; label: string; desc: string }[] = [
-  { id: 'seated', label: 'Ngồi ghế gỗ / Seated', desc: 'Ngồi trang nghiêm cùng mọi người trên ghế nhà thờ' },
-  { id: 'kneeling', label: 'Quỳ cầu nguyện / Kneeling', desc: 'Quỳ tĩnh tâm chắp tay trên bệ quỳ' },
-  { id: 'standing', label: 'Đứng trang nghiêm / Standing', desc: 'Đứng hướng về bàn thờ & thánh giá' },
-  { id: 'candle', label: 'Cầm nến sáng / Holding Candle', desc: 'Nâng ngọn nến ấm áp trước ngực' },
+  { id: 'seated', label: 'Ngồi ghế gỗ', desc: 'Ngồi trang nghiêm cùng mọi người trên ghế nhà thờ' },
+  { id: 'kneeling', label: 'Quỳ cầu nguyện', desc: 'Quỳ tĩnh tâm chắp tay trên bệ quỳ' },
+  { id: 'standing', label: 'Đứng trang nghiêm', desc: 'Đứng hướng về bàn thờ & thánh giá' },
+  { id: 'candle', label: 'Cầm nến sáng', desc: 'Nâng ngọn nến ấm áp trước ngực' },
 ];
 
 export const SAMPLE_SCHEDULES = [

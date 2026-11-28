@@ -52,13 +52,38 @@
           "minLength": 1,
           "maxLength": 40
         },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"]
+        },
         "robeColor": {
           "type": "string",
-          "enum": ["ivory", "indigo", "amber", "forest", "burgundy", "slate"]
+          "enum": ["ivory", "obsidian", "indigo", "rose", "amber", "forest", "burgundy", "slate"]
         },
         "outfitStyle": {
           "type": "string",
-          "enum": ["robe", "casual", "coat", "aodai"]
+          "enum": [
+            "robe",
+            "casual",
+            "coat",
+            "aodai",
+            "m_suit",
+            "m_shirt",
+            "m_street_hoodie",
+            "m_bomber",
+            "m_aodai",
+            "m_robe",
+            "m_trench",
+            "m_sweater",
+            "f_dress",
+            "f_blazer",
+            "f_street_crop",
+            "f_street_hoodie",
+            "f_aodai",
+            "f_robe",
+            "f_coat_dress",
+            "f_cardigan"
+          ]
         },
         "accentColor": {
           "type": "string",
@@ -78,7 +103,7 @@
         },
         "hairStyle": {
           "type": "string",
-          "enum": ["short", "long", "bun", "parted", "hooded"]
+          "enum": ["short", "long", "bun", "parted", "hooded", "undercut", "wavy", "ponytail", "bob"]
         },
         "posture": {
           "type": "string",

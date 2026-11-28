@@ -19,7 +19,6 @@ import {
   type InstancedCrowdHandle,
 } from '../three/crowdRenderer';
 import { buildCrossroadsHub, type CrossroadsHubInstance } from '../three/hubBuilder';
-import type { PetInteractionResult } from '../three/hubPetsAndPond';
 import { LA_VANG_POS, LA_VANG_YAW } from '../three/laVangShrine';
 import { createProceduralTextures, type ProceduralTexturePack } from '../three/proceduralTextures';
 import {
@@ -50,6 +49,7 @@ export interface HubPostureCommand {
 }
 
 export type SceneMode = 'hub' | 'solo_church' | 'sanctuary';
+export type CameraPerspective = 'tpp' | 'fpp';
 
 interface SceneCanvasProps {
   mode: SceneMode;
@@ -57,6 +57,7 @@ interface SceneCanvasProps {
   entered: boolean;
   soloMode: boolean;
   paused?: boolean;
+  cameraPerspective?: CameraPerspective;
   sanctuaryVisuals: Record<SanctuaryId, SanctuaryVisualState>;
   prayerSpawnTrigger: number;
   initialUserCandleCount: number;
@@ -67,6 +68,7 @@ interface SceneCanvasProps {
   churchPosture?: ChurchPosture;
   hubGrottoPosture?: ChurchPosture | null;
   hubPostureCommand?: HubPostureCommand | null;
+  cameraResetNonce?: number;
   joystickInputRef?: MutableRefObject<JoystickVector>;
   onNearbyPortalChange?: (portalId: HubPortalId | null) => void;
   onInLaVangZoneChange?: (inZone: boolean) => void;
@@ -76,7 +78,6 @@ interface SceneCanvasProps {
     posture: ChurchPosture | null,
     zone?: 'lavang' | 'garden' | null
   ) => void;
-  onPetInteract?: (result: PetInteractionResult) => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -118,6 +119,16 @@ function dampAngle(current: number, target: number, lambda: number, dt: number):
   return current + diff * (1 - Math.exp(-lambda * dt));
 }
 
+/**
+ * Sets clean Y-only yaw on an Object3D so rotation.x & rotation.z remain 0
+ * (avoids Three.js lookAt() Euler XYZ 180-degree flip when facing -Z!).
+ */
+function faceTargetYaw(obj: THREE.Object3D, targetX: number, targetZ: number): number {
+  const yaw = Math.atan2(targetX - obj.position.x, targetZ - obj.position.z);
+  obj.rotation.set(0, yaw, 0);
+  return yaw;
+}
+
 const _targetCamPos = new THREE.Vector3();
 const _targetLookAt = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
@@ -132,8 +143,9 @@ const _upAxis = new THREE.Vector3(0, 1, 0);
 const FALLBACK_GUEST_CHAR: CharacterDoc = {
   uid: 'guest-solo',
   characterName: 'Bạn',
+  gender: 'male',
   robeColor: 'ivory',
-  outfitStyle: 'casual',
+  outfitStyle: 'm_suit',
   accentColor: 'gold',
   bodyScale: 'standard',
   skinTone: 'warm',
@@ -151,6 +163,7 @@ export function SceneCanvas({
   entered,
   soloMode,
   paused = false,
+  cameraPerspective = 'tpp',
   sanctuaryVisuals,
   prayerSpawnTrigger,
   initialUserCandleCount,
@@ -161,13 +174,13 @@ export function SceneCanvas({
   churchPosture = 'sit',
   hubGrottoPosture = null,
   hubPostureCommand,
+  cameraResetNonce = 0,
   joystickInputRef,
   onNearbyPortalChange,
   onInLaVangZoneChange,
   onEnterPortal,
   onPostureChange,
   onHubGrottoPostureChange,
-  onPetInteract,
 }: SceneCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
@@ -177,6 +190,7 @@ export function SceneCanvas({
   const enteredRef = useRef<boolean>(entered);
   const soloModeRef = useRef<boolean>(soloMode);
   const pausedRef = useRef<boolean>(paused);
+  const cameraPerspectiveRef = useRef<CameraPerspective>(cameraPerspective);
   const churchPostureRef = useRef<ChurchPosture>(churchPosture);
   const visualsRef = useRef<Record<SanctuaryId, SanctuaryVisualState>>(sanctuaryVisuals);
   const attendeesRef = useRef<CharacterDoc[]>(attendees);
@@ -187,17 +201,21 @@ export function SceneCanvas({
   const onEnterPortalRef = useRef(onEnterPortal);
   const onPostureChangeRef = useRef(onPostureChange);
   const onHubGrottoPostureChangeRef = useRef(onHubGrottoPostureChange);
-  const onPetInteractRef = useRef(onPetInteract);
   const joystickRefHolder = useRef(joystickInputRef);
 
   const applyModeAndSceneFnRef = useRef<(() => void) | null>(null);
   const applyVisualsFnRef = useRef<(() => void) | null>(null);
+  const applyCameraPerspectiveFnRef = useRef<
+    ((next: CameraPerspective, instant?: boolean) => void) | null
+  >(null);
   const spawnCandleFnRef = useRef<(() => void) | null>(null);
   const syncAvatarsFnRef = useRef<(() => void) | null>(null);
   const walkToPortalFnRef = useRef<((portalId: HubPortalId | 'la_vang') => void) | null>(null);
   const applyChurchPostureFnRef = useRef<((p: ChurchPosture) => void) | null>(null);
   const applyHubGrottoPostureFnRef = useRef<((p: ChurchPosture | null) => void) | null>(null);
+  const resetCameraFnRef = useRef<(() => void) | null>(null);
   const lastSpawnTriggerRef = useRef<number>(prayerSpawnTrigger);
+  const lastCameraResetRef = useRef<number>(cameraResetNonce);
   const initialCountRef = useRef<number>(initialUserCandleCount);
 
   useEffect(() => {
@@ -206,7 +224,6 @@ export function SceneCanvas({
     onEnterPortalRef.current = onEnterPortal;
     onPostureChangeRef.current = onPostureChange;
     onHubGrottoPostureChangeRef.current = onHubGrottoPostureChange;
-    onPetInteractRef.current = onPetInteract;
     joystickRefHolder.current = joystickInputRef;
   }, [
     onNearbyPortalChange,
@@ -214,7 +231,6 @@ export function SceneCanvas({
     onEnterPortal,
     onPostureChange,
     onHubGrottoPostureChange,
-    onPetInteract,
     joystickInputRef,
   ]);
 
@@ -223,10 +239,17 @@ export function SceneCanvas({
   }, [paused]);
 
   useEffect(() => {
+    cameraPerspectiveRef.current = cameraPerspective;
+    applyCameraPerspectiveFnRef.current?.(cameraPerspective, false);
+  }, [cameraPerspective]);
+
+  useEffect(() => {
     modeRef.current = mode;
     activeSanctuaryRef.current = sanctuary;
-    applyModeAndSceneFnRef.current?.();
+    // CRITICAL: Spawn & position the player avatar in the destination scene FIRST
+    // so applyModeAndScene() frames the camera on the new scene position (never the old portal!)
     syncAvatarsFnRef.current?.();
+    applyModeAndSceneFnRef.current?.();
   }, [mode, sanctuary]);
 
   useEffect(() => {
@@ -282,6 +305,13 @@ export function SceneCanvas({
   }, [hubGrottoPosture]);
 
   useEffect(() => {
+    if (cameraResetNonce > lastCameraResetRef.current) {
+      lastCameraResetRef.current = cameraResetNonce;
+      resetCameraFnRef.current?.();
+    }
+  }, [cameraResetNonce]);
+
+  useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
@@ -291,7 +321,7 @@ export function SceneCanvas({
 
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl && !isMobile,
+        antialias: !isSoftwareGl,
         powerPreference: isMobile ? 'default' : 'high-performance',
       });
     } catch {
@@ -299,16 +329,22 @@ export function SceneCanvas({
       return;
     }
 
+    const getTargetPixelRatio = (): number => {
+      if (isSoftwareGl) return 1;
+      const dpr = window.devicePixelRatio || 1;
+      return Math.min(dpr, isMobile ? 1.25 : 1.5);
+    };
+
+    const initW = Math.max(1, container.clientWidth);
+    const initH = Math.max(1, container.clientHeight);
+    const initDpr = getTargetPixelRatio();
+
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    // Mobile fill-rate optimization: cap DPR at 1.2 on phones vs 2.0 on desktop GPUs
-    renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobile ? 1.2 : 2)
-    );
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.shadowMap.enabled = !isSoftwareGl && !isMobile;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMappingExposure = 1.16;
+    renderer.setPixelRatio(initDpr);
+    renderer.setSize(initW, initH);
+    renderer.shadowMap.enabled = false;
 
     const canvas = renderer.domElement;
     canvas.style.display = 'block';
@@ -327,21 +363,22 @@ export function SceneCanvas({
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.4;
+    scene.environmentIntensity = 0.42;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(
-      48,
-      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.1,
-      240
-    );
+    const initialAspect = initW / initH;
+    const camera = new THREE.PerspectiveCamera(48, initialAspect, 0.1, 240);
     camera.position.set(0, 6.2, 17.5);
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.055;
+    controls.dampingFactor = isMobile ? 0.08 : 0.055;
     controls.enablePan = false;
+    controls.zoomSpeed = isMobile ? 1.15 : 1.0;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_ROTATE,
+    };
     controls.minDistance = 4.5;
     controls.maxDistance = 26.0;
     controls.minPolarAngle = 0.25;
@@ -349,7 +386,7 @@ export function SceneCanvas({
     controls.target.set(0, 1.5, 4.0);
     controls.update();
 
-    const maxAniso = isMobile ? 2 : renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = isMobile ? 4 : renderer.capabilities.getMaxAnisotropy();
     const textures: ProceduralTexturePack = createProceduralTextures(renderer);
 
     // Build Scene 0: Playable Crossroads Hub | Scene 1: Dedicated 3D Solo Church | Scenes 2-5: World Sanctuaries
@@ -440,8 +477,12 @@ export function SceneCanvas({
             ? seat.standPosition
             : seat.sitPosition;
       selfAvatarHandle.group.position.copy(targetPos);
-      selfAvatarHandle.group.lookAt(seat.lookAt.x, targetPos.y, seat.lookAt.z);
+      const seatYaw = faceTargetYaw(selfAvatarHandle.group, seat.lookAt.x, seat.lookAt.z);
       selfAvatarHandle.setPosture(posture);
+      if (cameraPerspectiveRef.current === 'fpp' && posture !== 'stand') {
+        fppTargetYaw = seatYaw;
+        fppTargetPitch = 0.03;
+      }
       reportHubGrottoPosture(
         posture === 'stand' ? null : posture,
         posture === 'stand' ? null : seat.zone
@@ -489,10 +530,13 @@ export function SceneCanvas({
         // Kneel gracefully right in place inside Thánh Địa La Vang facing Linh Đài Đức Mẹ!
         hasWalkTarget = false;
         walkMarker.visible = false;
-        const pos = selfAvatarHandle.group.position;
         const look = hub.laVangZone.statueLookAt;
-        selfAvatarHandle.group.lookAt(look.x, pos.y, look.z);
+        const kneelYaw = faceTargetYaw(selfAvatarHandle.group, look.x, look.z);
         selfAvatarHandle.setPosture('kneel');
+        if (cameraPerspectiveRef.current === 'fpp') {
+          fppTargetYaw = kneelYaw;
+          fppTargetPitch = 0.04;
+        }
         reportHubGrottoPosture('kneel', 'lavang');
         return;
       }
@@ -631,6 +675,7 @@ export function SceneCanvas({
         avatarContainer.add(avatar.group);
         activeAvatars.push(avatar);
         selfAvatarHandle = avatar;
+        selfAvatarHandle.group.visible = cameraPerspectiveRef.current !== 'fpp';
         if (!preservePosition) {
           selfWalkTarget.copy(hub.spawnPosition);
           if (lastNearbyPortal !== null) {
@@ -644,8 +689,12 @@ export function SceneCanvas({
         }
         return;
       }
+      canvas.style.cursor = '';
 
       if (currentMode === 'solo_church') {
+        if (!preservePosition) {
+          activeSeatIndex = soloChurch.defaultSeatIndex;
+        }
         const own = selfCharacterRef.current ?? { ...FALLBACK_GUEST_CHAR };
         const seat = soloChurch.seats[activeSeatIndex] ?? soloChurch.seats[soloChurch.defaultSeatIndex];
         const p = churchPostureRef.current;
@@ -654,13 +703,14 @@ export function SceneCanvas({
         const avatar = buildPrayerAvatar(own, textures, true, 0, poseMode);
         avatar.group.position.copy(prevPos && p === 'stand' ? prevPos : targetPos);
         if (prevYaw !== null && p === 'stand') {
-          avatar.group.rotation.y = prevYaw;
+          avatar.group.rotation.set(0, prevYaw, 0);
         } else {
-          avatar.group.lookAt(seat.lookAt.x, targetPos.y, seat.lookAt.z);
+          faceTargetYaw(avatar.group, seat.lookAt.x, seat.lookAt.z);
         }
         avatarContainer.add(avatar.group);
         activeAvatars.push(avatar);
         selfAvatarHandle = avatar;
+        selfAvatarHandle.group.visible = cameraPerspectiveRef.current !== 'fpp';
         if (!preservePosition) {
           selfWalkTarget.copy(targetPos);
         }
@@ -742,11 +792,12 @@ export function SceneCanvas({
           isSolo;
         const heroAvatar = buildPrayerAvatar(first, textures, isFirstSelf, 0, 'default');
         heroAvatar.group.position.copy(slot0.position);
-        heroAvatar.group.lookAt(slot0.lookAt.x, slot0.position.y, slot0.lookAt.z);
+        faceTargetYaw(heroAvatar.group, slot0.lookAt.x, slot0.lookAt.z);
         avatarContainer.add(heroAvatar.group);
         activeAvatars.push(heroAvatar);
         if (isFirstSelf) {
           selfAvatarHandle = heroAvatar;
+          selfAvatarHandle.group.visible = cameraPerspectiveRef.current !== 'fpp';
           selfWalkTarget.copy(slot0.position);
         }
       }
@@ -792,23 +843,219 @@ export function SceneCanvas({
       const targetPos = getSeatPosForPosture(seat.index, posture);
       if (selfAvatarHandle) {
         selfAvatarHandle.group.position.copy(targetPos);
-        selfAvatarHandle.group.lookAt(seat.lookAt.x, targetPos.y, seat.lookAt.z);
+        const altarYaw = faceTargetYaw(selfAvatarHandle.group, seat.lookAt.x, seat.lookAt.z);
         selfAvatarHandle.setPosture(posture);
+        if (cameraPerspectiveRef.current === 'fpp' && posture !== 'stand') {
+          fppTargetYaw = altarYaw;
+          fppTargetPitch = 0.04;
+        }
       }
       reportPosture(posture);
-      // Intentionally preserve the user's exact current camera position, zoom, and look angle
+      // Intentionally preserve the user's exact current camera position, zoom, and look angle in TPP
     };
     applyChurchPostureFnRef.current = (posture: ChurchPosture) => {
       placeAtPewWithPosture(activeSeatIndex, posture);
     };
+
+    // PUBG-Style Dual Perspective State (TPP Over-the-Shoulder <-> FPP Eye-Level)
+    let fppTargetYaw = hub.spawnYaw;
+    let fppYaw = hub.spawnYaw;
+    let fppTargetPitch = -0.04;
+    let fppPitch = -0.04;
+    let fppEyeHeight = 1.56;
+    let fppBobPhase = 0;
+    let fppBobBlend = 0;
+    let fppDragPointerId: number | null = null;
+    let fppDragLastX = 0;
+    let fppDragLastY = 0;
+    let isTppTransition = false;
+    const tppTargetPos = new THREE.Vector3();
+    const tppTargetLook = new THREE.Vector3();
+
+    const getSelfBodyScale = (): number => {
+      const bs = selfCharacterRef.current?.bodyScale;
+      if (bs === 'compact') return 0.9;
+      if (bs === 'tall') return 1.1;
+      return 1.0;
+    };
+
+    const getSelfEyeHeight = (): number => {
+      const scale = getSelfBodyScale();
+      const posture = selfAvatarHandle?.getPosture() ?? 'stand';
+      const base = posture === 'kneel' ? 1.02 : posture === 'sit' ? 1.22 : 1.56;
+      return base * scale;
+    };
+
+    const computePubgTppPose = (
+      outPos: THREE.Vector3,
+      outTarget: THREE.Vector3,
+      yaw: number
+    ) => {
+      const p = selfAvatarHandle?.group.position ?? hub.spawnPosition;
+      const isPortrait = camera.aspect < 0.85;
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      const rightX = -Math.cos(yaw);
+      const rightZ = Math.sin(yaw);
+
+      if (modeRef.current === 'solo_church') {
+        const eyeY = getSelfEyeHeight();
+        const posture = selfAvatarHandle?.getPosture() ?? 'sit';
+        if (posture !== 'stand') {
+          // Balanced cathedral nave composition: frames the seated/kneeling player cleanly in foreground
+          // while centering the grand aisle, morning sunbeams, High Altar & Crucifix (never pushed left!)
+          const distBack = isPortrait ? 4.2 : 3.45;
+          const camX = THREE.MathUtils.clamp(THREE.MathUtils.lerp(p.x, 0, 0.72), -5.8, 5.8);
+          const camY = THREE.MathUtils.clamp(p.y + eyeY + (isPortrait ? 1.1 : 0.88), 1.75, 10.2);
+          const camZ = THREE.MathUtils.clamp(p.z + distBack, -11.5, 25.5);
+          outPos.set(camX, camY, camZ);
+          outTarget.set(
+            THREE.MathUtils.lerp(p.x, 0, 0.78),
+            2.02,
+            THREE.MathUtils.clamp(p.z - 2.6, -20.0, 22.0)
+          );
+          return;
+        }
+
+        // Standing/walking inside the church: smooth PUBG behind-the-shoulder TPP
+        const distBack = isPortrait ? 3.8 : 3.15;
+        const shoulderR = 0.22;
+        outTarget.set(p.x + rightX * 0.1, p.y + eyeY - 0.08, p.z + rightZ * 0.1);
+        outPos.set(
+          THREE.MathUtils.clamp(p.x - fwdX * distBack + rightX * shoulderR, -9.8, 9.8),
+          THREE.MathUtils.clamp(p.y + eyeY + 0.56, 1.35, 10.6),
+          THREE.MathUtils.clamp(p.z - fwdZ * distBack + rightZ * shoulderR, -13.2, 26.2)
+        );
+        return;
+      }
+
+      const distBack = isPortrait ? 6.5 : 5.4;
+      const shoulderR = 0.36;
+      const camUp = isPortrait ? 3.15 : 2.68;
+      outTarget.set(p.x + rightX * 0.22, p.y + 1.48, p.z + rightZ * 0.22);
+      outPos.set(
+        p.x - fwdX * distBack + rightX * shoulderR,
+        p.y + camUp,
+        p.z - fwdZ * distBack + rightZ * shoulderR
+      );
+    };
+
+    const getResponsiveFov = (
+      currentMode: SceneMode,
+      aspect: number,
+      perspective: CameraPerspective = cameraPerspectiveRef.current
+    ): number => {
+      const isPortrait = aspect < 0.85;
+      if (perspective === 'fpp') {
+        return isPortrait ? 78 : 74;
+      }
+      if (currentMode === 'solo_church') {
+        return isPortrait ? Math.min(68, soloChurch.cameraFov + 8) : soloChurch.cameraFov;
+      }
+      return isPortrait ? 62 : 52;
+    };
+
+    const applyCameraPerspective = (next: CameraPerspective, instant = false) => {
+      const currentMode = modeRef.current;
+
+      if (next === 'fpp') {
+        if (!instant) {
+          camera.getWorldDirection(_camForward);
+          if (_camForward.lengthSq() > 0.001) {
+            fppTargetYaw = Math.atan2(_camForward.x, _camForward.z);
+            fppTargetPitch = THREE.MathUtils.clamp(
+              Math.asin(THREE.MathUtils.clamp(_camForward.y, -0.92, 0.92)),
+              -0.95,
+              1.08
+            );
+          }
+        } else if (selfAvatarHandle) {
+          fppTargetYaw = selfAvatarHandle.group.rotation.y;
+          fppTargetPitch = currentMode === 'solo_church' ? 0.04 : -0.04;
+        }
+        fppYaw = fppTargetYaw;
+        fppPitch = fppTargetPitch;
+        fppEyeHeight = getSelfEyeHeight();
+        controls.enabled = false;
+        isGliding = false;
+        isTppTransition = false;
+        if (selfAvatarHandle) {
+          selfAvatarHandle.group.visible = false;
+        }
+        return;
+      }
+
+      // Switching to PUBG Over-the-Shoulder Third-Person (TPP)
+      if (selfAvatarHandle) {
+        selfAvatarHandle.group.visible = true;
+        if (selfAvatarHandle.getPosture() === 'stand') {
+          selfAvatarHandle.group.rotation.y = fppYaw;
+        }
+      }
+      controls.enabled = true;
+
+      if (currentMode === 'hub') {
+        controls.minDistance = 2.4;
+        controls.maxDistance = 32.0;
+        controls.minPolarAngle = 0.2;
+        controls.maxPolarAngle = Math.PI * 0.485;
+        controls.rotateSpeed = isMobile ? 0.85 : 1.0;
+        const yawForTpp =
+          selfAvatarHandle && selfAvatarHandle.getPosture() !== 'stand'
+            ? selfAvatarHandle.group.rotation.y
+            : fppYaw;
+        computePubgTppPose(tppTargetPos, tppTargetLook, yawForTpp);
+        if (instant) {
+          camera.position.copy(tppTargetPos);
+          controls.target.copy(tppTargetLook);
+          controls.update();
+          isTppTransition = false;
+        } else {
+          isTppTransition = true;
+        }
+      } else if (currentMode === 'solo_church') {
+        controls.minDistance = 1.6;
+        controls.maxDistance = 9.0;
+        controls.minPolarAngle = 0.25;
+        controls.maxPolarAngle = Math.PI * 0.56;
+        controls.rotateSpeed = isMobile ? 0.8 : 0.9;
+        const yawForTpp = selfAvatarHandle ? selfAvatarHandle.group.rotation.y : Math.PI;
+        computePubgTppPose(tppTargetPos, tppTargetLook, yawForTpp);
+        if (instant) {
+          camera.position.copy(tppTargetPos);
+          controls.target.copy(tppTargetLook);
+          controls.update();
+          isTppTransition = false;
+        } else {
+          isTppTransition = true;
+        }
+      } else {
+        const active = sanctuaries[activeSanctuaryRef.current];
+        const isPortrait = camera.aspect < 0.85;
+        controls.minDistance = 4.5;
+        controls.maxDistance = 26.0;
+        controls.minPolarAngle = 0.25;
+        controls.maxPolarAngle = Math.PI * 0.48;
+        controls.rotateSpeed = isMobile ? 0.85 : 1.0;
+        glidePos.copy(active.cameraPosition);
+        if (isPortrait) {
+          glidePos.z += 2.6;
+          glidePos.y += 0.8;
+        }
+        glideTarget.copy(active.cameraTarget);
+        isGliding = true;
+        isTppTransition = false;
+      }
+    };
+    applyCameraPerspectiveFnRef.current = applyCameraPerspective;
 
     const applyModeAndScene = () => {
       const currentMode = modeRef.current;
       hub.group.visible = currentMode === 'hub';
       soloChurch.group.visible = currentMode === 'solo_church';
 
-      // Wide-angle FOV in Solo Church so all 3 statues + vaulted nave stay majestically in view
-      const desiredFov = currentMode === 'solo_church' ? soloChurch.cameraFov : 48;
+      const isPortrait = camera.aspect < 0.85;
+      const desiredFov = getResponsiveFov(currentMode, camera.aspect, cameraPerspectiveRef.current);
       if (camera.fov !== desiredFov) {
         camera.fov = desiredFov;
         camera.updateProjectionMatrix();
@@ -821,15 +1068,14 @@ export function SceneCanvas({
         scene.fog = hub.fog;
         scene.background = hub.backgroundColor;
         renderer.toneMappingExposure = hub.exposure;
-        controls.minDistance = 4.2;
-        controls.maxDistance = 38.0;
-        controls.minPolarAngle = 0.22;
-        controls.maxPolarAngle = Math.PI * 0.48;
-        controls.rotateSpeed = isMobile ? 0.78 : 1.0;
+        scene.environmentIntensity = hub.environmentIntensity;
         isGliding = false;
-        camera.position.set(0, 7.2, 18.6);
-        controls.target.set(0, 1.5, 4.0);
-        controls.update();
+        isTppTransition = false;
+        fppTargetYaw = selfAvatarHandle?.group.rotation.y ?? hub.spawnYaw;
+        fppYaw = fppTargetYaw;
+        fppTargetPitch = -0.04;
+        fppPitch = -0.04;
+        applyCameraPerspective(cameraPerspectiveRef.current, true);
         return;
       }
 
@@ -840,19 +1086,18 @@ export function SceneCanvas({
         scene.fog = soloChurch.fog;
         scene.background = soloChurch.backgroundColor;
         renderer.toneMappingExposure = soloChurch.exposure;
-        // 360° Interior Look-Around: tight pivot inside the nave so rotating looks around the church
-        // freely without ever clipping outside or behind walls
-        controls.minDistance = 0.45;
-        controls.maxDistance = 4.2;
-        controls.minPolarAngle = 0.38;
-        controls.maxPolarAngle = Math.PI * 0.68;
-        controls.rotateSpeed = -0.55;
+        scene.environmentIntensity = soloChurch.environmentIntensity;
         isGliding = false;
-        activeSeatIndex = soloChurch.defaultSeatIndex;
-        const seat = soloChurch.seats[activeSeatIndex];
-        camera.position.copy(seat.cameraPosition);
-        controls.target.copy(seat.cameraTarget);
-        controls.update();
+        isTppTransition = false;
+        const seat = soloChurch.seats[activeSeatIndex] ?? soloChurch.seats[soloChurch.defaultSeatIndex];
+        fppTargetYaw = Math.atan2(
+          seat.lookAt.x - seat.sitPosition.x,
+          seat.lookAt.z - seat.sitPosition.z
+        );
+        fppYaw = fppTargetYaw;
+        fppTargetPitch = 0.04;
+        fppPitch = 0.04;
+        applyCameraPerspective(cameraPerspectiveRef.current, true);
         return;
       }
 
@@ -866,22 +1111,80 @@ export function SceneCanvas({
       const vis = visualsRef.current[id];
       const moodMeta = LIGHTING_MOODS.find((m) => m.id === vis?.lightingMood);
       renderer.toneMappingExposure = active.exposure + (moodMeta?.exposureDelta ?? 0);
+      scene.environmentIntensity = 0.42;
 
+      if (cameraPerspectiveRef.current === 'fpp') {
+        const altar = active.walkBounds.altarLookAt;
+        const p = selfAvatarHandle?.group.position ?? active.avatarSlots[0]?.position ?? new THREE.Vector3();
+        fppTargetYaw = Math.atan2(altar.x - p.x, altar.z - p.z);
+        fppYaw = fppTargetYaw;
+        fppTargetPitch = 0.05;
+        fppPitch = 0.05;
+        applyCameraPerspective('fpp', true);
+        return;
+      }
+
+      controls.enabled = true;
       controls.minDistance = 4.5;
       controls.maxDistance = 26.0;
       controls.minPolarAngle = 0.25;
       controls.maxPolarAngle = Math.PI * 0.48;
-      controls.rotateSpeed = isMobile ? 0.8 : 1.0;
+      controls.rotateSpeed = isMobile ? 0.85 : 1.0;
 
       glidePos.copy(active.cameraPosition);
+      if (isPortrait) {
+        glidePos.z += 2.6;
+        glidePos.y += 0.8;
+      }
       if (!enteredRef.current) {
         glidePos.z += 2.2;
         glidePos.y += 0.5;
       }
       glideTarget.copy(active.cameraTarget);
       isGliding = true;
+      isTppTransition = false;
     };
     applyModeAndSceneFnRef.current = applyModeAndScene;
+
+    resetCameraFnRef.current = () => {
+      const currentMode = modeRef.current;
+      const isPortrait = camera.aspect < 0.85;
+      if (cameraPerspectiveRef.current === 'fpp') {
+        if (currentMode === 'hub') {
+          fppTargetYaw = selfAvatarHandle?.group.rotation.y ?? hub.spawnYaw;
+          fppTargetPitch = -0.04;
+        } else if (currentMode === 'solo_church') {
+          const seat = soloChurch.seats[activeSeatIndex] ?? soloChurch.seats[soloChurch.defaultSeatIndex];
+          const p = selfAvatarHandle?.group.position ?? seat.sitPosition;
+          fppTargetYaw = Math.atan2(seat.lookAt.x - p.x, seat.lookAt.z - p.z);
+          fppTargetPitch = 0.04;
+        } else {
+          const active = sanctuaries[activeSanctuaryRef.current];
+          const p = selfAvatarHandle?.group.position ?? new THREE.Vector3();
+          fppTargetYaw = Math.atan2(
+            active.walkBounds.altarLookAt.x - p.x,
+            active.walkBounds.altarLookAt.z - p.z
+          );
+          fppTargetPitch = 0.04;
+        }
+        return;
+      }
+
+      if (currentMode === 'hub' || currentMode === 'solo_church') {
+        const yaw = selfAvatarHandle?.group.rotation.y ?? hub.spawnYaw;
+        computePubgTppPose(tppTargetPos, tppTargetLook, yaw);
+        isTppTransition = true;
+      } else {
+        const active = sanctuaries[activeSanctuaryRef.current];
+        camera.position.copy(active.cameraPosition);
+        if (isPortrait) {
+          camera.position.z += 2.6;
+          camera.position.y += 0.8;
+        }
+        controls.target.copy(active.cameraTarget);
+        controls.update();
+      }
+    };
 
     walkToPortalFnRef.current = (portalId: HubPortalId | 'la_vang') => {
       if (!selfAvatarHandle) return;
@@ -908,11 +1211,12 @@ export function SceneCanvas({
     };
 
     applyAllVisuals();
-    applyModeAndScene();
     syncAvatars();
+    applyModeAndScene();
 
     const onControlStart = () => {
       isGliding = false;
+      isTppTransition = false;
     };
     controls.addEventListener('start', onControlStart);
 
@@ -945,17 +1249,62 @@ export function SceneCanvas({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Click-to-Walk on ground, click Đài Đức Mẹ stone benches to sit & pray, or click Hub destination buildings
-    const downPos = { x: 0, y: 0 };
+    // Click/Tap-to-Walk with multi-touch pinch guard so 2-finger zooming never triggers accidental walking
+    const downPos = { x: 0, y: 0, time: 0 };
+    const activePointerIds = new Set<number>();
+    let hadMultiTouch = false;
+
     const onPointerDown = (e: PointerEvent) => {
+      activePointerIds.add(e.pointerId);
+      if (activePointerIds.size > 1) {
+        hadMultiTouch = true;
+        fppDragPointerId = null;
+        return;
+      }
+      hadMultiTouch = false;
       downPos.x = e.clientX;
       downPos.y = e.clientY;
+      downPos.time = performance.now();
+      if (cameraPerspectiveRef.current === 'fpp' && enteredRef.current && !pausedRef.current) {
+        fppDragPointerId = e.pointerId;
+        fppDragLastX = e.clientX;
+        fppDragLastY = e.clientY;
+      }
+    };
+    const onCanvasPointerMove = (e: PointerEvent) => {
+      if (
+        cameraPerspectiveRef.current === 'fpp' &&
+        fppDragPointerId === e.pointerId &&
+        !hadMultiTouch &&
+        !pausedRef.current &&
+        enteredRef.current
+      ) {
+        const dx = e.clientX - fppDragLastX;
+        const dy = e.clientY - fppDragLastY;
+        fppDragLastX = e.clientX;
+        fppDragLastY = e.clientY;
+        const sens = e.pointerType === 'touch' ? 0.0056 : 0.0038;
+        fppTargetYaw -= dx * sens;
+        fppTargetPitch = THREE.MathUtils.clamp(fppTargetPitch - dy * sens, -1.02, 1.15);
+      }
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      activePointerIds.delete(e.pointerId);
+      if (fppDragPointerId === e.pointerId) fppDragPointerId = null;
+      if (activePointerIds.size === 0) hadMultiTouch = false;
     };
     const onPointerUp = (e: PointerEvent) => {
+      activePointerIds.delete(e.pointerId);
+      if (fppDragPointerId === e.pointerId) fppDragPointerId = null;
+      if (hadMultiTouch) {
+        if (activePointerIds.size === 0) hadMultiTouch = false;
+        return;
+      }
       if (pausedRef.current || !enteredRef.current || !selfAvatarHandle) return;
+      const elapsedTap = performance.now() - downPos.time;
       const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       const tapThreshold = e.pointerType === 'touch' ? 14 : 6;
-      if (dist > tapThreshold) return; // Orbit drag
+      if (dist > tapThreshold || elapsedTap > 360) return; // Orbit drag or long press
 
       const rect = canvas.getBoundingClientRect();
       _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -963,19 +1312,6 @@ export function SceneCanvas({
       _raycaster.setFromCamera(_pointerNdc, camera);
 
       if (modeRef.current === 'hub') {
-        // 0. Check click/tap on playful courtyard dogs & cats first!
-        const petHits = _raycaster.intersectObjects(hub.clickablePets, false);
-        if (petHits.length > 0) {
-          const petId = petHits[0].object.userData.petId as string | undefined;
-          if (petId) {
-            const res = hub.interactWithPet(petId, selfAvatarHandle.group.position);
-            if (res) {
-              onPetInteractRef.current?.(res);
-              return;
-            }
-          }
-        }
-
         // 1. Check click on Thánh Địa La Vang & scenic granite stone benches!
         const benchHits = _raycaster.intersectObjects(hub.clickableGrottoBenches, false);
         if (benchHits.length > 0) {
@@ -1124,7 +1460,9 @@ export function SceneCanvas({
       }
     };
     canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onCanvasPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
 
     const spawnUserCandle = (withOrb = true, targetId?: SanctuaryId) => {
       if (!targetId && modeRef.current === 'hub') {
@@ -1207,11 +1545,15 @@ export function SceneCanvas({
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
+      const dpr = getTargetPixelRatio();
       camera.aspect = w / h;
+      camera.fov = getResponsiveFov(modeRef.current, camera.aspect);
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(dpr);
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
 
     let frameId = 0;
     let disposed = false;
@@ -1261,13 +1603,25 @@ export function SceneCanvas({
       // Update active world environment
       if (currentMode === 'hub') {
         hub.update(elapsed, delta, selfAvatarHandle?.group.position ?? hub.spawnPosition);
+        renderer.toneMappingExposure = hub.exposure;
+        scene.environmentIntensity = hub.environmentIntensity;
       } else if (currentMode === 'solo_church') {
         soloChurch.update(elapsed, delta);
+        renderer.toneMappingExposure = soloChurch.exposure;
+        scene.environmentIntensity = soloChurch.environmentIntensity;
       } else {
         sanctuaries[activeSanctuaryRef.current].update(elapsed, delta);
       }
 
-      // Game-like Player Character Walking (WASD/Arrows or Click-to-Walk)
+      // Smooth PUBG FOV damping between TPP and FPP
+      const desiredFov = getResponsiveFov(currentMode, camera.aspect, cameraPerspectiveRef.current);
+      if (Math.abs(camera.fov - desiredFov) > 0.04) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, desiredFov, 8.5, delta);
+        camera.updateProjectionMatrix();
+      }
+
+      // Game-like Player Character Walking (WASD/Arrows or Click-to-Walk or Mobile Joystick)
+      let selfIsWalking = false;
       if (selfAvatarHandle) {
         const bounds =
           currentMode === 'hub'
@@ -1277,6 +1631,7 @@ export function SceneCanvas({
               : sanctuaries[activeSanctuaryRef.current].walkBounds;
         const pos = selfAvatarHandle.group.position;
         const frameStartX = pos.x;
+        const frameStartY = pos.y;
         const frameStartZ = pos.z;
         let isWalking = false;
 
@@ -1316,10 +1671,15 @@ export function SceneCanvas({
               reportHubGrottoPosture(null, null);
             }
           }
-          camera.getWorldDirection(_camForward);
-          _camForward.y = 0;
-          _camForward.normalize();
-          _camRight.crossVectors(_camForward, _upAxis).normalize();
+          if (cameraPerspectiveRef.current === 'fpp') {
+            _camForward.set(Math.sin(fppYaw), 0, Math.cos(fppYaw));
+            _camRight.set(-Math.cos(fppYaw), 0, Math.sin(fppYaw));
+          } else {
+            camera.getWorldDirection(_camForward);
+            _camForward.y = 0;
+            _camForward.normalize();
+            _camRight.crossVectors(_camForward, _upAxis).normalize();
+          }
 
           _moveVec.set(0, 0, 0);
           _moveVec.addScaledVector(_camForward, kbZ);
@@ -1348,7 +1708,10 @@ export function SceneCanvas({
             }
             pos.x = nextX;
             pos.z = nextZ;
-            const desiredYaw = Math.atan2(_moveVec.x, _moveVec.z);
+            const desiredYaw =
+              cameraPerspectiveRef.current === 'fpp'
+                ? fppYaw
+                : Math.atan2(_moveVec.x, _moveVec.z);
             selfAvatarHandle.group.rotation.y = dampAngle(
               selfAvatarHandle.group.rotation.y,
               desiredYaw,
@@ -1423,7 +1786,7 @@ export function SceneCanvas({
               facePondOnArrive = false;
               const pondObs = hub.obstacles[0];
               if (pondObs) {
-                selfAvatarHandle.group.lookAt(pondObs.x, bounds.floorY, pondObs.z);
+                faceTargetYaw(selfAvatarHandle.group, pondObs.x, pondObs.z);
               }
             } else if (currentMode === 'solo_church' && pendingPewSeat) {
               const arrive = pendingPewSeat;
@@ -1434,7 +1797,7 @@ export function SceneCanvas({
                 currentMode === 'solo_church'
                   ? soloChurch.walkBounds.altarLookAt
                   : sanctuaries[activeSanctuaryRef.current].walkBounds.altarLookAt;
-              selfAvatarHandle.group.lookAt(altar.x, bounds.floorY, altar.z);
+              faceTargetYaw(selfAvatarHandle.group, altar.x, altar.z);
             }
           }
         } else {
@@ -1442,18 +1805,41 @@ export function SceneCanvas({
         }
 
         pos.y = currentMode === 'hub' ? getHubGroundY(pos.x, pos.z) : bounds.floorY;
+        selfIsWalking = isWalking;
         selfAvatarHandle.setWalking(isWalking);
 
-        // Preserve user's EXACT chosen camera zoom, pitch, and yaw by translating camera & target
-        // strictly by the player's horizontal movement delta (never snapping or zooming in!)
-        if (currentMode === 'hub') {
+        if (cameraPerspectiveRef.current === 'fpp' && selfAvatarHandle.getPosture() === 'stand') {
+          selfAvatarHandle.group.rotation.y = fppYaw;
+        }
+
+        // In TPP, translate camera & orbit target by player's exact movement delta
+        // so user's chosen PUBG orbit angle and zoom distance are preserved seamlessly!
+        if (
+          cameraPerspectiveRef.current === 'tpp' &&
+          (currentMode === 'hub' || currentMode === 'solo_church')
+        ) {
           const stepDeltaX = pos.x - frameStartX;
+          const stepDeltaY = pos.y - frameStartY;
           const stepDeltaZ = pos.z - frameStartZ;
-          if (Math.abs(stepDeltaX) > 1e-6 || Math.abs(stepDeltaZ) > 1e-6) {
+          if (
+            Math.abs(stepDeltaX) > 1e-6 ||
+            Math.abs(stepDeltaY) > 1e-6 ||
+            Math.abs(stepDeltaZ) > 1e-6
+          ) {
             camera.position.x += stepDeltaX;
+            camera.position.y += stepDeltaY;
             camera.position.z += stepDeltaZ;
             controls.target.x += stepDeltaX;
+            controls.target.y += stepDeltaY;
             controls.target.z += stepDeltaZ;
+            if (isTppTransition) {
+              tppTargetPos.x += stepDeltaX;
+              tppTargetPos.y += stepDeltaY;
+              tppTargetPos.z += stepDeltaZ;
+              tppTargetLook.x += stepDeltaX;
+              tppTargetLook.y += stepDeltaY;
+              tppTargetLook.z += stepDeltaZ;
+            }
           }
         }
 
@@ -1519,29 +1905,69 @@ export function SceneCanvas({
         orb.group.scale.setScalar(0.65 + fade * 0.65);
       }
 
-      // Camera Choreography: Sanctuary initial glide only (Hub strictly preserves user's exact view!)
-      if (currentMode === 'sanctuary' && isGliding) {
-        _targetCamPos.copy(glidePos);
-        _targetCamPos.x += smoothMouse.x * 0.36 + Math.sin(elapsed * 0.22) * 0.12;
-        _targetCamPos.y += -smoothMouse.y * 0.16 + Math.cos(elapsed * 0.19) * 0.06;
-        _targetLookAt.copy(glideTarget);
+      // Camera Choreography: PUBG First-Person (FPP) vs Over-the-Shoulder Third-Person (TPP)
+      if (cameraPerspectiveRef.current === 'fpp' && selfAvatarHandle) {
+        fppYaw = dampAngle(fppYaw, fppTargetYaw, 18, delta);
+        fppPitch = THREE.MathUtils.damp(fppPitch, fppTargetPitch, 18, delta);
+        fppEyeHeight = THREE.MathUtils.damp(fppEyeHeight, getSelfEyeHeight(), 10, delta);
 
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, _targetCamPos.x, 2.2, delta);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, _targetCamPos.y, 2.2, delta);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, _targetCamPos.z, 2.2, delta);
+        // Subtle tactile walking head-bob in FPP
+        fppBobBlend = THREE.MathUtils.damp(fppBobBlend, selfIsWalking ? 1 : 0, 10, delta);
+        if (selfIsWalking) {
+          fppBobPhase += delta * Math.max(4.5, currentMoveSpeed * 2.15);
+        }
+        const bobY = Math.sin(fppBobPhase) * 0.032 * fppBobBlend;
+        const bobSide = Math.cos(fppBobPhase * 0.5) * 0.014 * fppBobBlend;
 
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, _targetLookAt.x, 2.5, delta);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, _targetLookAt.y, 2.5, delta);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, _targetLookAt.z, 2.5, delta);
+        const p = selfAvatarHandle.group.position;
+        const rightX = -Math.cos(fppYaw);
+        const rightZ = Math.sin(fppYaw);
+        const eyeX = p.x + Math.sin(fppYaw) * 0.08 + rightX * bobSide;
+        const eyeY = p.y + fppEyeHeight + bobY;
+        const eyeZ = p.z + Math.cos(fppYaw) * 0.08 + rightZ * bobSide;
+        camera.position.set(eyeX, eyeY, eyeZ);
+
+        const cosP = Math.cos(fppPitch);
+        _targetLookAt.set(
+          eyeX + Math.sin(fppYaw) * cosP * 10,
+          eyeY + Math.sin(fppPitch) * 10,
+          eyeZ + Math.cos(fppYaw) * cosP * 10
+        );
+        camera.lookAt(_targetLookAt);
+      } else {
+        if (isTppTransition && (currentMode === 'hub' || currentMode === 'solo_church')) {
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, tppTargetPos.x, 7.5, delta);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, tppTargetPos.y, 7.5, delta);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, tppTargetPos.z, 7.5, delta);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, tppTargetLook.x, 8.5, delta);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, tppTargetLook.y, 8.5, delta);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, tppTargetLook.z, 8.5, delta);
+          if (camera.position.distanceToSquared(tppTargetPos) < 0.004) {
+            isTppTransition = false;
+          }
+        } else if (currentMode === 'sanctuary' && isGliding) {
+          _targetCamPos.copy(glidePos);
+          _targetCamPos.x += smoothMouse.x * 0.36 + Math.sin(elapsed * 0.22) * 0.12;
+          _targetCamPos.y += -smoothMouse.y * 0.16 + Math.cos(elapsed * 0.19) * 0.06;
+          _targetLookAt.copy(glideTarget);
+
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, _targetCamPos.x, 2.2, delta);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, _targetCamPos.y, 2.2, delta);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, _targetCamPos.z, 2.2, delta);
+
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, _targetLookAt.x, 2.5, delta);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, _targetLookAt.y, 2.5, delta);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, _targetLookAt.z, 2.5, delta);
+        }
+
+        controls.update();
       }
 
-      controls.update();
-
-      // Safety interior clamp in Solo Church so camera never clips into columns, floor, or outer walls
+      // Safety interior clamp in Solo Church so camera never clips outside the cathedral walls
       if (currentMode === 'solo_church') {
-        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -7.8, 7.8);
-        camera.position.y = THREE.MathUtils.clamp(camera.position.y, 1.15, 11.2);
-        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -13.5, 26.5);
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -10.6, 10.6);
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.95, 12.2);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -14.2, 27.6);
       }
 
       renderer.render(scene, camera);
@@ -1561,11 +1987,14 @@ export function SceneCanvas({
       clearTimeout(frameId);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onCanvasPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
       controls.removeEventListener('start', onControlStart);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -1592,7 +2021,7 @@ export function SceneCanvas({
       <div className="fixed inset-0 flex items-center justify-center bg-[#0D0B0A] text-[#F5F0E6] p-8">
         <div className="max-w-md text-center space-y-4">
           <h2 className="font-serif text-3xl text-[#F5F0E6]">
-            Không thể khởi tạo không gian 3D / WebGL Unavailable
+            Không thể khởi tạo không gian 3D
           </h2>
           <p className="text-sm text-[#F5F0E6]/70 leading-relaxed">
             Trình duyệt của bạn hiện không hỗ trợ WebGL. Bạn vẫn có thể lắng nghe thánh ca và đọc Lời Chúa bình an.
@@ -1603,10 +2032,23 @@ export function SceneCanvas({
   }
 
   return (
-    <div
-      ref={mountRef}
-      className="fixed inset-0 w-full h-full z-0 cursor-pointer"
-      aria-label="Không gian 3D Lúa Mạch Land"
-    />
+    <>
+      <div
+        ref={mountRef}
+        className="fixed inset-0 w-full h-full z-0 cursor-pointer"
+        aria-label="Không gian 3D Lúa Mạch Land"
+      />
+      {cameraPerspective === 'fpp' && entered && !paused && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center"
+        >
+          <div className="relative flex items-center justify-center">
+            <span className="h-5 w-5 rounded-full border border-[#F5F0E6]/30" />
+            <span className="absolute h-1.5 w-1.5 rounded-full bg-[#FDE68A]/90 shadow-[0_0_6px_rgba(253,230,138,0.8)]" />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

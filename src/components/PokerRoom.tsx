@@ -5,6 +5,7 @@ import {
   BookOpen,
   Coins,
   History,
+  LayoutGrid,
   LogIn,
   LogOut as StandUpIcon,
   Play,
@@ -18,6 +19,11 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import {
+  getPokerRoomById,
+  POKER_ROOMS,
+  type PokerRoomId,
+} from '../data/pokerRooms';
 import {
   ADMIN_STARTING_CHIPS,
   advanceStreet,
@@ -51,15 +57,15 @@ import {
   type PokerWalletDoc,
 } from '../firebase/firestoreService';
 import { Dealer3DStage } from './Dealer3DStage';
+import { PokerHallView, type PokerRoomSummary } from './PokerHallView';
 
 interface PokerRoomProps {
   currentUserUid: string | null;
   heroName: string;
+  initialRoomId?: PokerRoomId | null;
   onOpenAuth: () => void;
   onExitRoom: () => void;
 }
-
-const POKER_ROOM_ID = 'room_1';
 
 const PHASE_LABELS: Record<PokerGameState['phase'], string> = {
   WAITING: 'Chờ người chơi',
@@ -205,9 +211,12 @@ function actionColorClass(kind: PokerPlayer['lastActionKind']): string {
 export function PokerRoom({
   currentUserUid,
   heroName,
+  initialRoomId = null,
   onOpenAuth,
   onExitRoom,
 }: PokerRoomProps) {
+  const [selectedRoomId, setSelectedRoomId] = useState<PokerRoomId | null>(initialRoomId);
+  const [roomSummaries, setRoomSummaries] = useState<Partial<Record<PokerRoomId, PokerRoomSummary>>>({});
   const [game, setGame] = useState<PokerGameState>(() => createEmptyPokerTableState());
   const [tableExistsInCloud, setTableExistsInCloud] = useState(false);
   const [wallet, setWallet] = useState<PokerWalletDoc | null>(null);
@@ -219,6 +228,11 @@ export function PokerRoom({
   const [dealingPulse, setDealingPulse] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const activeRoomConfig = useMemo(
+    () => getPokerRoomById(selectedRoomId ?? 'room_1'),
+    [selectedRoomId]
+  );
+
   const prevPhaseRef = useRef(game.phase);
   const prevHandRef = useRef(game.handNumber);
 
@@ -229,31 +243,59 @@ export function PokerRoom({
     }, 3600);
   }, []);
 
-  // Subscribe to real-time shared 10-seat table + user's Admin-funded chip wallet
+  // Subscribe to user's Admin-funded chip wallet whenever signed in
   useEffect(() => {
     if (!currentUserUid) return;
-
-    let unsubWallet: (() => void) | null = null;
-    let unsubTable: (() => void) | null = null;
 
     void ensurePokerWallet(currentUserUid, heroName).then((w) => {
       setWallet(w);
     });
 
-    unsubWallet = subscribePokerWallet(currentUserUid, (w) => {
+    const unsubWallet = subscribePokerWallet(currentUserUid, (w) => {
       setWallet(w);
     });
 
-    unsubTable = subscribePokerTable(POKER_ROOM_ID, (cloudState, exists) => {
+    return () => {
+      unsubWallet();
+    };
+  }, [currentUserUid, heroName]);
+
+  // Subscribe to live 10-seat occupancy across all 5 rooms when browsing the Poker Hall
+  useEffect(() => {
+    if (!currentUserUid || selectedRoomId !== null) return;
+
+    const unsubs = POKER_ROOMS.map((room) =>
+      subscribePokerTable(room.id, (cloudState) => {
+        const occupiedCount = cloudState.players.filter((p) => p.uid !== '').length;
+        setRoomSummaries((prev) => ({
+          ...prev,
+          [room.id]: { occupiedCount, phase: cloudState.phase },
+        }));
+      })
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [currentUserUid, selectedRoomId]);
+
+  // Subscribe to the currently entered Poker room table (room_1 .. room_5)
+  useEffect(() => {
+    if (!selectedRoomId) return;
+    setGame(createEmptyPokerTableState());
+    setTableExistsInCloud(false);
+
+    if (!currentUserUid) return;
+
+    const unsubTable = subscribePokerTable(selectedRoomId, (cloudState, exists) => {
       setGame(cloudState);
       setTableExistsInCloud(exists);
     });
 
     return () => {
-      unsubWallet?.();
-      unsubTable?.();
+      unsubTable();
     };
-  }, [currentUserUid, heroName]);
+  }, [currentUserUid, selectedRoomId]);
 
   const mySeatIndex = useMemo(
     () => (currentUserUid ? game.players.findIndex((p) => p.uid === currentUserUid) : -1),
@@ -333,6 +375,7 @@ export function PokerRoom({
   useEffect(() => {
     if (
       !currentUserUid ||
+      !selectedRoomId ||
       !game.autoRunout ||
       game.phase === 'WAITING' ||
       game.phase === 'SHOWDOWN'
@@ -345,19 +388,19 @@ export function PokerRoom({
     const timer = window.setTimeout(() => {
       const next = advanceStreet(game);
       setGame(next);
-      void savePokerTableState(POKER_ROOM_ID, currentUserUid, next, tableExistsInCloud);
+      void savePokerTableState(selectedRoomId, currentUserUid, next, tableExistsInCloud);
     }, 1150);
 
     return () => window.clearTimeout(timer);
-  }, [game, currentUserUid, occupiedPlayers, tableExistsInCloud]);
+  }, [game, currentUserUid, selectedRoomId, occupiedPlayers, tableExistsInCloud]);
 
   const commitTableState = useCallback(
     async (nextState: PokerGameState) => {
-      if (!currentUserUid) return;
+      if (!currentUserUid || !selectedRoomId) return;
       setGame(nextState);
-      await savePokerTableState(POKER_ROOM_ID, currentUserUid, nextState, tableExistsInCloud);
+      await savePokerTableState(selectedRoomId, currentUserUid, nextState, tableExistsInCloud);
     },
-    [currentUserUid, tableExistsInCloud]
+    [currentUserUid, selectedRoomId, tableExistsInCloud]
   );
 
   const handleToggleSound = useCallback(() => {
@@ -506,6 +549,32 @@ export function PokerRoom({
     readyPlayersCount >= 2 &&
     (game.phase === 'WAITING' || game.phase === 'SHOWDOWN');
 
+  const handleOpenRoomPicker = useCallback(() => {
+    if (mySeatIndex >= 0) {
+      showNotice('Hãy nhấn "Đứng dậy" để hoàn chip về ví trước khi đổi sang phòng Poker khác.');
+      return;
+    }
+    setShowHistoryDrawer(false);
+    setSelectedRoomId(null);
+  }, [mySeatIndex, showNotice]);
+
+  // 5-Room Poker Hall Picker View when no specific table is active
+  if (selectedRoomId === null) {
+    return (
+      <PokerHallView
+        roomSummaries={roomSummaries}
+        walletChips={walletChips}
+        isSignedIn={Boolean(currentUserUid)}
+        onSelectRoom={(rid) => {
+          setSelectedRoomId(rid);
+          setDealingPulse(0);
+        }}
+        onOpenAuth={onOpenAuth}
+        onExitHall={onExitRoom}
+      />
+    );
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -514,29 +583,44 @@ export function PokerRoom({
       className="fixed inset-0 z-40 flex flex-col bg-[#070D0B] text-[#F5F0E6] select-none overflow-hidden"
     >
       {/* Compact Room Control Bar */}
-      <header className="shrink-0 h-14 px-3 sm:px-5 border-b border-[#F5F0E6]/10 bg-[#0A1310] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="shrink-0 min-h-[56px] pt-[max(0.45rem,env(safe-area-inset-top))] pb-2 px-3 sm:px-5 border-b border-[#F5F0E6]/10 bg-[#0A1310] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={handleOpenRoomPicker}
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#F59E0B]/35 bg-[#F59E0B]/12 px-2.5 sm:px-3 py-2 text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/22 active:scale-95 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            title="Chọn 1 trong 5 phòng Poker VIP"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            <span>5 Phòng</span>
+          </button>
+
           <button
             type="button"
             onClick={onExitRoom}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5F0E6]/15 bg-[#F5F0E6]/[0.05] px-2.5 sm:px-3.5 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#F5F0E6]/12 transition-colors cursor-pointer shrink-0"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#F5F0E6]/15 bg-[#F5F0E6]/[0.05] px-2.5 sm:px-3 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#F5F0E6]/12 active:scale-95 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Rời bàn Poker</span>
-            <span className="sm:hidden">Thoát</span>
+            <span className="hidden md:inline">Thoát</span>
           </button>
 
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#F5F0E6] truncate">
-              <span className="text-[#F59E0B]">♠</span>
-              <span className="truncate">Phòng 01 · Poker 10 Người Thật</span>
+            <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#F5F0E6] truncate">
+              <span style={{ color: activeRoomConfig.accentHex }}>♠</span>
+              <span className="truncate">
+                {activeRoomConfig.roomCode} · {activeRoomConfig.nameVi}
+              </span>
             </div>
             <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5 tabular-nums truncate">
-              <span>Blinds {SMALL_BLIND}/{BIG_BLIND}</span>
+              <span className="text-[#FDE68A]/90 truncate">{activeRoomConfig.dealerName}</span>
               <span>·</span>
               <span>{occupiedPlayers.length}/10 ghế</span>
               <span className="hidden sm:inline">·</span>
-              <span className="hidden sm:inline text-[#10B981]">{PHASE_LABELS[game.phase]}</span>
+              <span className="hidden sm:inline">
+                Blinds {SMALL_BLIND}/{BIG_BLIND}
+              </span>
+              <span className="hidden lg:inline">·</span>
+              <span className="hidden lg:inline text-[#10B981]">{PHASE_LABELS[game.phase]}</span>
             </div>
           </div>
         </div>
@@ -628,14 +712,23 @@ export function PokerRoom({
 
         {/* ================= MOBILE LAYOUT (< md) ================= */}
         <div className="md:hidden flex-1 flex flex-col gap-2.5 p-2.5 pb-4">
-          {/* Center Emerald Felt with 3D Female Dealer in the middle */}
-          <div className="rounded-[28px] border-[5px] border-[#3E2417] bg-[radial-gradient(ellipse_at_center,_#146C43_0%,_#0C4128_78%)] px-3 pt-1 pb-3.5 shadow-inner flex flex-col items-center gap-2">
+          {/* Center Felt with Room-Specific Glamorous Female Dealer */}
+          <div
+            className="rounded-[28px] border-[5px] px-3 pt-1 pb-3.5 shadow-inner flex flex-col items-center gap-2"
+            style={{
+              borderColor: activeRoomConfig.railBorderHex,
+              background: activeRoomConfig.feltGradient,
+            }}
+          >
             {/* Glamorous Female Casino Dealer Centered */}
             <div className="relative w-full flex flex-col items-center">
               <Dealer3DStage
                 dealingPulse={dealingPulse}
                 activeSeatIndex={game.activeSeatIndex}
-                className="w-[132px] h-[168px] -mb-2.5"
+                dealerImageUrl={activeRoomConfig.dealerImageUrl}
+                dealerName={activeRoomConfig.dealerName}
+                accentGlow={activeRoomConfig.glowRgba}
+                className="w-[136px] h-[176px] -mb-2.5"
               />
               <div className="relative z-10 rounded-full bg-[#081A12]/92 border border-[#F59E0B]/50 px-3 py-0.5 text-[11px] font-medium text-[#FDE68A] max-w-full truncate shadow">
                 {game.dealerMessage}
@@ -791,25 +884,28 @@ export function PokerRoom({
         {/* ================= DESKTOP 10-MAX OVAL TABLE WITH CENTER 3D FEMALE DEALER (>= md) ================= */}
         <div className="hidden md:flex flex-1 min-h-0 items-center justify-center px-8 py-4">
           <div className="relative w-full max-w-[1160px] h-full min-h-[500px] max-h-[670px]">
-            {/* Mahogany Casino Rail & Emerald Felt */}
+            {/* Mahogany Casino Rail & Room-Themed Felt */}
             <div
-              className="absolute inset-x-[9%] inset-y-[12%] rounded-[240px] border-[14px] border-[#3C2216] shadow-[0_24px_70px_rgba(0,0,0,0.78),inset_0_0_0_2px_rgba(245,158,11,0.35)]"
+              className="absolute inset-x-[9%] inset-y-[12%] rounded-[240px] border-[14px] shadow-[0_24px_70px_rgba(0,0,0,0.78),inset_0_0_0_2px_rgba(245,158,11,0.35)]"
               style={{
-                background:
-                  'radial-gradient(ellipse at 50% 45%, #16653E 0%, #0F5132 52%, #093520 100%)',
+                borderColor: activeRoomConfig.railBorderHex,
+                background: activeRoomConfig.feltGradient,
               }}
             >
               {/* Inner Gold Felt Ring */}
               <div className="pointer-events-none absolute inset-4 rounded-[210px] border border-[#F59E0B]/20" />
 
-              {/* CENTER STAGE: 3D Glamorous Female Casino Dealer + Community Cards + Pot */}
+              {/* CENTER STAGE: Room-Specific Glamorous Female Casino Dealer + Community Cards + Pot */}
               <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
                 {/* Glamorous Female Dealer Portrait centered on the felt */}
                 <div className="relative -mt-10 flex flex-col items-center">
                   <Dealer3DStage
                     dealingPulse={dealingPulse}
                     activeSeatIndex={game.activeSeatIndex}
-                    className="w-[154px] h-[196px]"
+                    dealerImageUrl={activeRoomConfig.dealerImageUrl}
+                    dealerName={activeRoomConfig.dealerName}
+                    accentGlow={activeRoomConfig.glowRgba}
+                    className="w-[158px] h-[202px]"
                   />
                   <div className="relative z-10 -mt-3 rounded-full border border-[#F59E0B]/50 bg-[#081A12]/92 px-4 py-1 text-xs text-[#FDE68A] shadow-lg max-w-[500px] truncate">
                     {game.dealerMessage}
@@ -1062,19 +1158,49 @@ export function PokerRoom({
         </AnimatePresence>
       </main>
 
-      {/* Bottom Interactive Control Dock */}
-      <footer className="shrink-0 border-t border-[#F5F0E6]/12 bg-[#0A1310] px-3 sm:px-6 py-3">
+      {/* Bottom Interactive Control Dock (Safe-Area & Thumb-Zone Friendly on Mobile) */}
+      <footer className="shrink-0 border-t border-[#F5F0E6]/12 bg-[#0A1310] px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-5xl">
+          {/* Mobile Prominent Hero Hand Strip (so player sees their 2 cards large & clear on phones) */}
+          {mySeat && mySeat.holeCards.length === 2 && !mySeat.folded && (
+            <div className="md:hidden mb-2.5 flex items-center justify-between gap-3 rounded-xl border border-[#F59E0B]/35 bg-[#101C17] px-3 py-2">
+              <div className="flex items-center gap-2">
+                <PlayingCard
+                  card={mySeat.holeCards[0]}
+                  size="sm"
+                  highlighted={winningCardSet.has(mySeat.holeCards[0].id)}
+                />
+                <PlayingCard
+                  card={mySeat.holeCards[1]}
+                  size="sm"
+                  highlighted={winningCardSet.has(mySeat.holeCards[1].id)}
+                />
+                <div className="ml-1 min-w-0">
+                  <div className="text-[11px] text-[#94A3B8]">Bài của bạn</div>
+                  <div className="text-xs font-bold text-[#34D399] truncate">
+                    {myHandBadge || 'Đang chờ lật bài'}
+                  </div>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-[10px] text-[#94A3B8]">Chip trên bàn</div>
+                <div className="text-sm font-bold tabular-nums text-[#FDE68A]">
+                  {formatChips(mySeat.chips)}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Case A: Guest needs to sign in */}
           {!currentUserUid ? (
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-xs sm:text-sm text-[#CBD5E1]">
+              <div className="text-xs sm:text-sm text-[#CBD5E1] text-center sm:text-left">
                 Đăng nhập tài khoản để nhận ví 10.000 chip khởi điểm từ Admin và ngồi vào bàn chơi cùng mọi người.
               </div>
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#F59E0B] px-5 py-2 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#FBBF24] cursor-pointer whitespace-nowrap"
+                className="min-h-[46px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#F59E0B] px-5 py-2 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#FBBF24] active:scale-[0.98] cursor-pointer whitespace-nowrap"
               >
                 <LogIn className="h-4 w-4" />
                 <span>Đăng nhập ngay</span>
@@ -1084,39 +1210,39 @@ export function PokerRoom({
             /* Case B: Active Turn Betting Controls */
             <div className="flex flex-col gap-2.5">
               {legalActions.canRaise && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#F5F0E6]/8">
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1.5 border-b border-[#F5F0E6]/8">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                     <button
                       type="button"
                       onClick={() => setRaisePreset(legalActions.minRaiseTo)}
-                      className="rounded-lg border border-[#F5F0E6]/15 bg-[#15221D] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 cursor-pointer"
+                      className="min-h-[38px] shrink-0 rounded-lg border border-[#F5F0E6]/16 bg-[#15221D] px-3 py-1 text-xs font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 active:scale-95 cursor-pointer"
                     >
                       Min ({formatChips(legalActions.minRaiseTo)})
                     </button>
                     <button
                       type="button"
                       onClick={() => setRaisePreset(game.currentBet + Math.round(game.pot * 0.5))}
-                      className="rounded-lg border border-[#F5F0E6]/15 bg-[#15221D] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 cursor-pointer"
+                      className="min-h-[38px] shrink-0 rounded-lg border border-[#F5F0E6]/16 bg-[#15221D] px-3 py-1 text-xs font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 active:scale-95 cursor-pointer"
                     >
                       1/2 Pot
                     </button>
                     <button
                       type="button"
                       onClick={() => setRaisePreset(game.currentBet + game.pot)}
-                      className="rounded-lg border border-[#F5F0E6]/15 bg-[#15221D] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 cursor-pointer"
+                      className="min-h-[38px] shrink-0 rounded-lg border border-[#F5F0E6]/16 bg-[#15221D] px-3 py-1 text-xs font-medium text-[#E2E8F0] hover:border-[#F59E0B]/60 active:scale-95 cursor-pointer"
                     >
                       Pot
                     </button>
                     <button
                       type="button"
                       onClick={() => setRaiseAmount(legalActions.maxRaiseTo)}
-                      className="rounded-lg border border-[#EF4444]/40 bg-[#7F1D1D]/45 px-2.5 py-1 text-[11px] font-semibold text-[#FECACA] hover:bg-[#991B1B]/65 cursor-pointer"
+                      className="min-h-[38px] shrink-0 rounded-lg border border-[#EF4444]/45 bg-[#7F1D1D]/50 px-3 py-1 text-xs font-semibold text-[#FECACA] hover:bg-[#991B1B]/65 active:scale-95 cursor-pointer"
                     >
                       All-In ({formatChips(legalActions.maxRaiseTo)})
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2.5 flex-1 min-w-[180px] max-w-xs">
+                  <div className="flex items-center gap-2.5 flex-1 min-w-[180px] sm:max-w-xs">
                     <input
                       type="range"
                       min={legalActions.minRaiseTo}
@@ -1124,7 +1250,7 @@ export function PokerRoom({
                       step={SMALL_BLIND}
                       value={raiseAmount}
                       onChange={(e) => setRaiseAmount(Number(e.target.value))}
-                      className="w-full accent-[#F59E0B] cursor-pointer"
+                      className="w-full h-2 accent-[#F59E0B] cursor-pointer"
                     />
                     <span className="text-xs font-bold text-[#FDE68A] tabular-nums w-20 text-right shrink-0">
                       {formatChips(raiseAmount)}
@@ -1138,9 +1264,9 @@ export function PokerRoom({
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleHeroAction('fold')}
-                  className="min-h-[46px] rounded-xl border border-[#EF4444]/40 bg-[#451414] px-3 py-2.5 text-xs sm:text-sm font-bold text-[#FECACA] hover:bg-[#5E1A1A] disabled:opacity-50 transition-colors cursor-pointer"
+                  className="min-h-[48px] rounded-xl border border-[#EF4444]/45 bg-[#451414] px-2.5 sm:px-3 py-2.5 text-xs sm:text-sm font-bold text-[#FECACA] hover:bg-[#5E1A1A] active:scale-95 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  Bỏ bài (Fold)
+                  Bỏ bài
                 </button>
 
                 {legalActions.canCheck ? (
@@ -1148,19 +1274,19 @@ export function PokerRoom({
                     type="button"
                     disabled={busyAction}
                     onClick={() => void handleHeroAction('check')}
-                    className="min-h-[46px] rounded-xl border border-[#10B981]/50 bg-[#0D4A35] px-3 py-2.5 text-xs sm:text-sm font-bold text-[#D1FAE5] hover:bg-[#116347] disabled:opacity-50 transition-colors cursor-pointer"
+                    className="min-h-[48px] rounded-xl border border-[#10B981]/55 bg-[#0D4A35] px-2.5 sm:px-3 py-2.5 text-xs sm:text-sm font-bold text-[#D1FAE5] hover:bg-[#116347] active:scale-95 disabled:opacity-50 transition-colors cursor-pointer"
                   >
-                    Xem bài (Check)
+                    Xem bài
                   </button>
                 ) : (
                   <button
                     type="button"
                     disabled={busyAction}
                     onClick={() => void handleHeroAction('call')}
-                    className="min-h-[46px] rounded-xl border border-[#10B981]/60 bg-[#047857] px-3 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#059669] disabled:opacity-50 transition-colors cursor-pointer tabular-nums"
+                    className="min-h-[48px] rounded-xl border border-[#10B981]/60 bg-[#047857] px-2.5 sm:px-3 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#059669] active:scale-95 disabled:opacity-50 transition-colors cursor-pointer tabular-nums"
                   >
                     {mySeat && legalActions.callAmount >= mySeat.chips
-                      ? `Theo All-In (${formatChips(legalActions.callAmount)})`
+                      ? `All-In (${formatChips(legalActions.callAmount)})`
                       : `Theo (${formatChips(legalActions.callAmount)})`}
                   </button>
                 )}
@@ -1175,21 +1301,21 @@ export function PokerRoom({
                         raiseAmount
                       )
                     }
-                    className="min-h-[46px] rounded-xl border border-[#F59E0B]/70 bg-[#D97706] px-3 py-2.5 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#F59E0B] disabled:opacity-50 transition-colors cursor-pointer tabular-nums"
+                    className="min-h-[48px] rounded-xl border border-[#F59E0B]/70 bg-[#D97706] px-2.5 sm:px-3 py-2.5 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#F59E0B] active:scale-95 disabled:opacity-50 transition-colors cursor-pointer tabular-nums"
                   >
                     {raiseAmount >= legalActions.maxRaiseTo
                       ? `ALL-IN (${formatChips(legalActions.maxRaiseTo)})`
                       : legalActions.isBet
                         ? `Cược ${formatChips(raiseAmount)}`
-                        : `Tố lên ${formatChips(raiseAmount)}`}
+                        : `Tố ${formatChips(raiseAmount)}`}
                   </button>
                 ) : (
                   <button
                     type="button"
                     disabled
-                    className="min-h-[46px] rounded-xl border border-[#F5F0E6]/10 bg-[#141E1A] px-3 py-2.5 text-xs sm:text-sm font-medium text-[#64748B] cursor-not-allowed"
+                    className="min-h-[48px] rounded-xl border border-[#F5F0E6]/10 bg-[#141E1A] px-2.5 sm:px-3 py-2.5 text-xs sm:text-sm font-medium text-[#64748B] cursor-not-allowed"
                   >
-                    Không thể tố thêm
+                    Hết tố
                   </button>
                 )}
               </div>

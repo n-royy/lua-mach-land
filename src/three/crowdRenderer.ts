@@ -5,6 +5,7 @@ import {
   HAIR_COLORS,
   ROBE_COLORS,
   SKIN_TONES,
+  resolveNormalizedOutfit,
 } from '../data/prayers';
 import type { CharacterDoc } from '../firebase/firestoreService';
 import type { ProceduralTexturePack } from './proceduralTextures';
@@ -26,6 +27,7 @@ interface CrowdMemberState {
   yaw: number;
   posture: CrowdPosture;
   scale: number;
+  isFemale: boolean;
   phase: number;
 }
 
@@ -308,9 +310,10 @@ export function createInstancedCrowdRenderer(
           ? m.y + 0.85 * s
           : m.y + 1.18 * s;
       const torsoTilt = isKneeling ? 0.12 : isSeated ? -0.04 : 0;
+      const torsoWidth = m.isFemale ? 0.88 * s : s;
       _dummy.position.set(m.x, torsoY, m.z);
       _dummy.rotation.set(torsoTilt, m.yaw, 0);
-      _dummy.scale.set(s, s, s);
+      _dummy.scale.set(torsoWidth, s, s);
       _dummy.updateMatrix();
       torsoInst.setMatrixAt(i, _dummy.matrix);
 
@@ -394,7 +397,11 @@ export function createInstancedCrowdRenderer(
         const dz = slot.lookAt.z - slot.position.z;
         const yaw = Math.atan2(dx, dz);
         const posture: CrowdPosture = slot.forcePosture ?? ch.posture ?? 'seated';
-        const scale = BODY_SCALES.find((b) => b.id === ch.bodyScale)?.scale ?? 1.0;
+        const isFemale = ch.gender === 'female';
+        const scale =
+          (BODY_SCALES.find((b) => b.id === ch.bodyScale)?.scale ?? 1.0) *
+          (isFemale ? 0.96 : 1.0);
+        const normOutfit = resolveNormalizedOutfit(ch.outfitStyle, ch.gender ?? 'male');
 
         members[i] = {
           x: slot.position.x,
@@ -403,6 +410,7 @@ export function createInstancedCrowdRenderer(
           yaw,
           posture,
           scale,
+          isFemale,
           phase: i * 0.73,
         };
 
@@ -415,11 +423,19 @@ export function createInstancedCrowdRenderer(
         torsoInst.setColorAt(i, _color);
         armsInst.setColorAt(i, _color);
 
-        // Pants color based on outfit style
-        if (ch.outfitStyle === 'robe') {
-          _color.set(outfitHex).multiplyScalar(0.84);
-        } else if (ch.outfitStyle === 'aodai') {
+        // Pants / dress skirt color based on outfit style
+        if (
+          normOutfit === 'm_robe' ||
+          normOutfit === 'f_robe' ||
+          normOutfit === 'f_dress' ||
+          normOutfit === 'f_coat_dress' ||
+          normOutfit === 'm_suit'
+        ) {
+          _color.set(outfitHex).multiplyScalar(0.86);
+        } else if (normOutfit === 'm_aodai' || normOutfit === 'f_aodai') {
           _color.set('#F4EFE6');
+        } else if (normOutfit === 'm_bomber') {
+          _color.set('#283852');
         } else {
           _color.set('#252831');
         }

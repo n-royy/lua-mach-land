@@ -16,6 +16,7 @@ import {
   type SanctuaryConfig,
   type SanctuaryId,
 } from '../data/prayers';
+import { POKER_ROOMS, type PokerRoomId } from '../data/pokerRooms';
 import type { CharacterDoc, PrayerScheduleDoc } from '../firebase/firestoreService';
 import {
   getScheduleAvailability,
@@ -49,19 +50,19 @@ const GAME_ROOMS: GameRoomMeta[] = [
   {
     id: 'room-1',
     roomNumber: 'Phòng 01',
-    titleVi: 'Poker Texas Hold’em (10 Người)',
-    subtitleEn: 'No-Limit Hold’em · VIP Dealer',
-    playersLabel: '10 ghế người chơi thật',
+    titleVi: 'Poker Texas Hold’em (5 Phòng VIP)',
+    subtitleEn: '5 bàn trực tuyến · 5 Nữ Dealer quyến rũ khác nhau',
+    playersLabel: 'Tối đa 10 người / phòng',
     descriptionVi:
-      'Bàn Poker 10 ghế dành riêng cho người chơi thật (không bot mô phỏng) với Nữ Dealer quyến rũ chia bài ngay giữa bàn theo đúng luật Poker Online: Pre-Flop, Flop, Turn, River và Showdown.',
-    detailsLine: 'Blinds 50/100 · Khởi điểm 10.000 chip (Admin nạp)',
+      'Gồm 5 phòng Poker riêng biệt (mỗi phòng tối đa 10 người chơi thật, không bot mô phỏng), mỗi phòng có một Nữ Dealer xinh đẹp riêng chia bài trực tiếp theo chuẩn Texas Hold’em.',
+    detailsLine: '5 Phòng · 10 ghế/phòng · Blinds 50/100 · 10.000 chip khởi điểm',
     status: 'active',
   },
   {
     id: 'room-2',
     roomNumber: 'Phòng 02',
     titleVi: 'Phòng Chơi 2 · Đang Phát Triển',
-    subtitleEn: 'Pending Room',
+    subtitleEn: 'Phòng chờ phát triển',
     playersLabel: 'Sắp mở cửa',
     descriptionVi:
       'Phòng chơi riêng biệt thứ 2 hiện đang ở trạng thái Pending để phát triển trò chơi mới trong phiên bản tiếp theo.',
@@ -72,7 +73,7 @@ const GAME_ROOMS: GameRoomMeta[] = [
     id: 'room-3',
     roomNumber: 'Phòng 03',
     titleVi: 'Phòng Chơi 3 · Đang Phát Triển',
-    subtitleEn: 'Pending Room',
+    subtitleEn: 'Phòng chờ phát triển',
     playersLabel: 'Sắp mở cửa',
     descriptionVi:
       'Phòng chơi riêng biệt thứ 3 hiện đang ở trạng thái Pending để mở rộng khu vui chơi cho cộng đoàn.',
@@ -83,7 +84,7 @@ const GAME_ROOMS: GameRoomMeta[] = [
     id: 'room-4',
     roomNumber: 'Phòng 04',
     titleVi: 'Phòng Chơi 4 · Đang Phát Triển',
-    subtitleEn: 'Pending Room',
+    subtitleEn: 'Phòng chờ phát triển',
     playersLabel: 'Sắp mở cửa',
     descriptionVi:
       'Phòng chơi riêng biệt thứ 4 hiện đang ở trạng thái Pending và sẽ sớm được hoàn thiện sau.',
@@ -103,6 +104,7 @@ export function RecreationLounge({
   onReturnHub,
 }: RecreationLoungeProps) {
   const [activeRoom, setActiveRoom] = useState<'lobby' | 'poker'>('lobby');
+  const [selectedPokerRoomId, setSelectedPokerRoomId] = useState<PokerRoomId | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -126,17 +128,17 @@ export function RecreationLounge({
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 8 }}
         transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="fixed inset-0 z-10 overflow-y-auto bg-[#0D0B0A] text-[#F5F0E6] py-6 sm:py-10 px-4 sm:px-8"
+        className="fixed inset-0 z-10 overflow-y-auto overscroll-contain bg-[#0D0B0A] text-[#F5F0E6] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-10 px-4 sm:px-8"
       >
-        <div className="mx-auto max-w-6xl space-y-8">
+        <div className="mx-auto max-w-6xl space-y-6 sm:space-y-8">
           {/* Minimal Back Link Only (No Top Header Bar) */}
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onReturnHub}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5F0E6]/14 bg-[#14100E] px-3.5 py-2 text-xs font-medium text-[#F5F0E6]/85 hover:border-[#F5F0E6]/32 hover:text-[#F5F0E6] transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[#F5F0E6]/14 bg-[#14100E] px-3.5 py-2 text-xs font-medium text-[#F5F0E6]/88 hover:border-[#F5F0E6]/32 hover:text-[#F5F0E6] active:scale-95 transition-colors cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span>Quay lại Ngã Rẽ 3D</span>
             </button>
 
@@ -202,6 +204,40 @@ export function RecreationLounge({
                     <p className="text-xs sm:text-sm text-[#F5F0E6]/72 leading-relaxed">
                       {room.descriptionVi}
                     </p>
+
+                    {/* 5 Glamorous VIP Poker Room Dealer Previews (Tap any dealer to jump straight to that room) */}
+                    {isActive && (
+                      <div className="pt-1">
+                        <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                          {POKER_ROOMS.map((pr) => (
+                            <button
+                              key={pr.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPokerRoomId(pr.id);
+                                setActiveRoom('poker');
+                              }}
+                              title={`Vào ${pr.roomCode} · ${pr.nameVi} (${pr.dealerName})`}
+                              className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-[#F59E0B]/35 bg-[#120D0B] hover:border-[#F59E0B] active:scale-95 transition-all cursor-pointer"
+                            >
+                              <img
+                                src={pr.dealerImageUrl}
+                                alt={pr.dealerName}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/85 to-transparent"
+                              />
+                              <span className="absolute inset-x-1 bottom-1 text-[9px] font-semibold text-[#FDE68A] truncate text-center">
+                                {pr.roomCode.replace('Phòng ', 'P')}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-5 pt-4 border-t border-[#F5F0E6]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -210,11 +246,14 @@ export function RecreationLounge({
                     {isActive ? (
                       <button
                         type="button"
-                        onClick={() => setActiveRoom('poker')}
+                        onClick={() => {
+                          setSelectedPokerRoomId(null);
+                          setActiveRoom('poker');
+                        }}
                         className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#041B12] hover:bg-[#34D399] transition-colors cursor-pointer whitespace-nowrap shadow-md"
                       >
                         <Play className="h-4 w-4 fill-current" />
-                        <span>Vào Bàn Poker</span>
+                        <span>Chọn 5 Phòng Poker</span>
                       </button>
                     ) : (
                       <button
@@ -356,14 +395,18 @@ export function RecreationLounge({
         </div>
       </motion.main>
 
-      {/* Active Full-Screen Poker Room Overlay */}
+      {/* Active Full-Screen Poker Hall / Room Overlay (5 Rooms x 10 Players) */}
       <AnimatePresence>
         {activeRoom === 'poker' && (
           <PokerRoom
             currentUserUid={currentUserUid}
             heroName={userCharacter?.characterName || 'Người chơi'}
+            initialRoomId={selectedPokerRoomId}
             onOpenAuth={onOpenAuth}
-            onExitRoom={() => setActiveRoom('lobby')}
+            onExitRoom={() => {
+              setActiveRoom('lobby');
+              setSelectedPokerRoomId(null);
+            }}
           />
         )}
       </AnimatePresence>
