@@ -47,7 +47,7 @@ import {
   type SanctuaryId,
   type UserSiteZone,
 } from './data/prayers';
-import { auth, googleProvider } from './firebase/config';
+import { auth, FIREBASE_PROJECT_ID, googleProvider } from './firebase/config';
 import {
   adminGrantPokerChips,
   createCommunityIntention,
@@ -101,8 +101,19 @@ function isMobileBrowser(): boolean {
   const ua = navigator.userAgent || '';
   const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua);
   const isIpadOs =
-    navigator.platform === 'MacIntel' && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+    navigator.platform === 'MacIntel' &&
+    typeof navigator.maxTouchPoints === 'number' &&
+    navigator.maxTouchPoints > 1;
   return isMobileUa || isIpadOs;
+}
+
+function isUnauthorizedDomainError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain');
 }
 
 function mapFirebaseAuthErrorVi(err: unknown): string | null {
@@ -112,18 +123,21 @@ function mapFirebaseAuthErrorVi(err: unknown): string | null {
       : '';
   const msg = err instanceof Error ? err.message : String(err ?? '');
 
-  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    msg.includes('popup-closed-by-user')
+  ) {
     return null;
   }
-  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-    return 'Tên miền hiện tại chưa được cấp phép đăng nhập Google trong cấu hình hệ thống. Bạn vẫn có thể chọn "Vào trải nghiệm ngay (Chế độ Khách)".';
+  if (isUnauthorizedDomainError(err)) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return host
+      ? `Tên miền "${host}" chưa được cấp phép đăng nhập Google trong Firebase Auth. Bạn vẫn có thể chọn "Vào trải nghiệm ngay (Chế độ Khách)".`
+      : 'Tên miền hiện tại chưa được cấp phép đăng nhập Google trong cấu hình hệ thống. Bạn vẫn có thể chọn "Vào trải nghiệm ngay (Chế độ Khách)".';
   }
-  if (
-    code === 'auth/popup-blocked' ||
-    code === 'auth/cancelled-popup-request' ||
-    msg.includes('popup-blocked')
-  ) {
-    return 'Trình duyệt trên máy đã chặn cửa sổ bật lên. Hãy nhấn nút "Đăng nhập trực tiếp (Chuyển trang)" ở bên dưới.';
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return 'Trình duyệt trên máy đang chặn cửa sổ bật lên (Pop-up). Hãy chọn "Cho phép" (Allow) hoặc tắt "Chặn cửa sổ bật lên" trong cài đặt Safari/Chrome rồi nhấn Đăng nhập lại.';
   }
   if (
     code === 'auth/operation-not-supported-in-this-environment' ||
@@ -134,7 +148,7 @@ function mapFirebaseAuthErrorVi(err: unknown): string | null {
   if (code === 'auth/network-request-failed') {
     return 'Kết nối mạng không ổn định khi xác thực Google. Vui lòng kiểm tra mạng và thử lại.';
   }
-  return 'Đăng nhập không thành công. Bạn có thể thử nút "Đăng nhập trực tiếp" hoặc vào bằng Chế độ Khách.';
+  return 'Đăng nhập không thành công. Vui lòng thử nhấn lại "Đăng nhập bằng Google" hoặc vào bằng Chế độ Khách.';
 }
 
 function readInitialSiteMode(): AppSiteMode {
@@ -196,6 +210,7 @@ export default function App() {
   const [guestCharacter, setGuestCharacter] = useState<CharacterDoc | null>(loadGuestCharacter);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [entered, setEntered] = useState(false);
   const [forceAuthModal, setForceAuthModal] = useState(false);
 
@@ -420,6 +435,7 @@ export default function App() {
         if (!active) return;
         if (result?.user) {
           setAuthError(null);
+          setUnauthorizedDomain(null);
         } else if (
           pendingAuth?.ts &&
           Date.now() - pendingAuth.ts < 60000 &&
@@ -429,13 +445,16 @@ export default function App() {
           window.setTimeout(() => {
             if (!active || auth.currentUser) return;
             setAuthError(
-              'Trình duyệt điện thoại vừa chặn phiên chuyển hướng. Bạn có thể nhấn "Thử mở bằng cửa sổ bật lên" hoặc tắt chế độ chặn cookie bên thứ ba trên Safari/Chrome.'
+              'Trình duyệt điện thoại vừa chặn phiên chuyển hướng. Bạn có thể nhấn lại "Đăng nhập bằng Google" để mở cửa sổ xác thực hoặc tắt chặn cookie bên thứ ba trên Safari/Chrome.'
             );
           }, 900);
         }
       })
       .catch((err: unknown) => {
         if (!active) return;
+        if (isUnauthorizedDomainError(err) && typeof window !== 'undefined') {
+          setUnauthorizedDomain(window.location.hostname || null);
+        }
         const viMsg = mapFirebaseAuthErrorVi(err);
         if (viMsg) setAuthError(viMsg);
       })
@@ -654,9 +673,8 @@ export default function App() {
   ]);
 
   const inAppWebView = useMemo(() => isInAppWebView(), []);
-  const mobileRedirectPreferred = useMemo(() => isMobileBrowser() && !isInIframe(), []);
 
-  // Google Auth Handler (Mobile Redirect + Desktop Popup + Automatic Fallback)
+  // Google Auth Handler (Popup-First for AI Studio & Mobile/Desktop + Automatic Redirect Fallback)
   const handleGoogleAuth = useCallback(
     async (
       mode: 'login' | 'register',
@@ -664,6 +682,7 @@ export default function App() {
       method: 'auto' | 'redirect' | 'popup' = 'auto'
     ) => {
       setAuthError(null);
+      setUnauthorizedDomain(null);
       pendingRegModeRef.current = mode;
       pendingRegNameRef.current = preferredName?.trim() || '';
 
@@ -675,12 +694,7 @@ export default function App() {
       }
 
       const inFrame = isInIframe();
-      const useRedirect =
-        method === 'redirect'
-          ? !inFrame
-          : method === 'popup'
-            ? false
-            : mobileRedirectPreferred;
+      const useRedirect = method === 'redirect' && !inFrame;
 
       setAuthLoading(true);
       try {
@@ -709,11 +723,14 @@ export default function App() {
           typeof err === 'object' && err !== null && 'code' in err
             ? String((err as { code?: unknown }).code ?? '')
             : '';
+        // Never auto-fallback to signInWithRedirect on mobile browsers because
+        // iOS Safari (ITP) and modern Chrome partition cross-site firebaseapp.com cookies.
+        const onMobile = isMobileBrowser();
         const shouldAutoFallbackToRedirect =
           !inFrame &&
+          !onMobile &&
           method !== 'popup' &&
           (code === 'auth/popup-blocked' ||
-            code === 'auth/cancelled-popup-request' ||
             code === 'auth/operation-not-supported-in-this-environment');
 
         if (shouldAutoFallbackToRedirect) {
@@ -733,6 +750,9 @@ export default function App() {
             await signInWithRedirect(auth, googleProvider);
             return;
           } catch (redirectErr: unknown) {
+            if (isUnauthorizedDomainError(redirectErr) && typeof window !== 'undefined') {
+              setUnauthorizedDomain(window.location.hostname || null);
+            }
             const viErr = mapFirebaseAuthErrorVi(redirectErr);
             if (viErr) setAuthError(viErr);
             setAuthLoading(false);
@@ -740,15 +760,20 @@ export default function App() {
           }
         }
 
+        if (isUnauthorizedDomainError(err) && typeof window !== 'undefined') {
+          setUnauthorizedDomain(window.location.hostname || null);
+        }
         const viMsg = mapFirebaseAuthErrorVi(err);
         if (viMsg) setAuthError(viMsg);
         setAuthLoading(false);
       }
     },
-    [inAppWebView, mobileRedirectPreferred, unlockAndStartAudio]
+    [inAppWebView, unlockAndStartAudio]
   );
 
   const handleGuestContinue = useCallback(() => {
+    setAuthError(null);
+    setUnauthorizedDomain(null);
     setForceAuthModal(false);
     setEntered(true);
     unlockAndStartAudio();
@@ -1217,12 +1242,15 @@ export default function App() {
           visible={forceAuthModal}
           loading={authLoading}
           error={authError}
+          unauthorizedDomain={unauthorizedDomain}
+          firebaseProjectId={FIREBASE_PROJECT_ID}
           isInAppWebView={inAppWebView}
-          isMobileRedirectMode={mobileRedirectPreferred}
           onGoogleAuth={(mode, name) => handleGoogleAuth(mode, name, 'auto')}
           onGoogleRedirectAuth={(mode, name) => handleGoogleAuth(mode, name, 'redirect')}
-          onGooglePopupAuth={(mode, name) => handleGoogleAuth(mode, name, 'popup')}
+          onCancelLoading={() => setAuthLoading(false)}
           onGuestContinue={() => {
+            setAuthError(null);
+            setUnauthorizedDomain(null);
             setForceAuthModal(false);
             navigateSite('user');
           }}
@@ -1320,11 +1348,12 @@ export default function App() {
         visible={showAuthScreen}
         loading={authLoading}
         error={authError}
+        unauthorizedDomain={unauthorizedDomain}
+        firebaseProjectId={FIREBASE_PROJECT_ID}
         isInAppWebView={inAppWebView}
-        isMobileRedirectMode={mobileRedirectPreferred}
         onGoogleAuth={(mode, name) => handleGoogleAuth(mode, name, 'auto')}
         onGoogleRedirectAuth={(mode, name) => handleGoogleAuth(mode, name, 'redirect')}
-        onGooglePopupAuth={(mode, name) => handleGoogleAuth(mode, name, 'popup')}
+        onCancelLoading={() => setAuthLoading(false)}
         onGuestContinue={handleGuestContinue}
       />
 

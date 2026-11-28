@@ -6,11 +6,12 @@ interface AuthScreenProps {
   visible: boolean;
   loading: boolean;
   error: string | null;
+  unauthorizedDomain?: string | null;
+  firebaseProjectId?: string;
   isInAppWebView?: boolean;
-  isMobileRedirectMode?: boolean;
   onGoogleAuth: (mode: 'login' | 'register', preferredName?: string) => Promise<void>;
   onGoogleRedirectAuth?: (mode: 'login' | 'register', preferredName?: string) => Promise<void>;
-  onGooglePopupAuth?: (mode: 'login' | 'register', preferredName?: string) => Promise<void>;
+  onCancelLoading?: () => void;
   onGuestContinue: () => void;
 }
 
@@ -18,35 +19,50 @@ export function AuthScreen({
   visible,
   loading,
   error,
+  unauthorizedDomain = null,
+  firebaseProjectId,
   isInAppWebView = false,
-  isMobileRedirectMode = false,
   onGoogleAuth,
   onGoogleRedirectAuth,
-  onGooglePopupAuth,
+  onCancelLoading,
   onGuestContinue,
 }: AuthScreenProps) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [preferredName, setPreferredName] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
-  const handleCopyLink = async () => {
-    const href = window.location.href;
+  const copyText = async (text: string, onSuccess: () => void) => {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(href);
+        await navigator.clipboard.writeText(text);
       } else {
         const input = document.createElement('input');
-        input.value = href;
+        input.value = text;
         document.body.appendChild(input);
         input.select();
         document.execCommand('copy');
         document.body.removeChild(input);
       }
+      onSuccess();
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const handleCopyLink = () => {
+    void copyText(window.location.href, () => {
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 3000);
-    } catch {
-      setCopiedUrl(false);
-    }
+    });
+  };
+
+  const handleCopyDomain = () => {
+    if (!unauthorizedDomain) return;
+    void copyText(unauthorizedDomain, () => {
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 3000);
+    });
   };
 
   return (
@@ -166,7 +182,7 @@ export function AuthScreen({
                   </div>
                   <button
                     type="button"
-                    onClick={() => void handleCopyLink()}
+                    onClick={handleCopyLink}
                     className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-500/20 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/30 active:scale-[0.98] transition-colors cursor-pointer"
                   >
                     {copiedUrl ? (
@@ -185,8 +201,41 @@ export function AuthScreen({
               )}
 
               {error && (
-                <div className="rounded-xl border border-red-400/35 bg-red-950/45 px-3.5 py-2.5 text-xs leading-relaxed text-red-200">
-                  {error}
+                <div className="rounded-xl border border-red-400/35 bg-red-950/45 px-3.5 py-2.5 text-xs leading-relaxed text-red-200 space-y-2.5">
+                  <p>{error}</p>
+                  {unauthorizedDomain && (
+                    <div className="rounded-lg border border-[#F59E0B]/30 bg-[#0D0B0A]/75 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <code className="truncate text-[11px] font-mono text-[#FDE68A] select-text">
+                          {unauthorizedDomain}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={handleCopyDomain}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/15 px-2.5 py-1 text-[11px] font-medium text-[#FDE68A] hover:bg-[#F59E0B]/25 transition-colors cursor-pointer"
+                        >
+                          {copiedDomain ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-300" />
+                              <span>Đã chép</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Sao chép</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <p className="text-[11px] leading-snug text-[#F5F0E6]/70">
+                        Quản trị viên cần thêm tên miền trên vào{' '}
+                        <span className="text-[#F5F0E6]">
+                          Firebase Console → Authentication → Settings → Authorized domains
+                        </span>
+                        {firebaseProjectId ? ` (dự án ${firebaseProjectId})` : ''}.
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -198,30 +247,32 @@ export function AuthScreen({
               >
                 <span>
                   {loading
-                    ? 'Đang chuyển hướng xác thực...'
+                    ? 'Đang mở cửa sổ xác thực...'
                     : tab === 'login'
                       ? 'Đăng nhập bằng Google'
                       : 'Đăng ký & Tạo nhân vật 3D'}
                 </span>
               </button>
 
-              {/* Tùy chọn dự phòng trên điện thoại hoặc khi cửa sổ bật lên bị chặn */}
-              {!isInAppWebView && (error || isMobileRedirectMode) && (
+              {loading && onCancelLoading && (
+                <button
+                  type="button"
+                  onClick={onCancelLoading}
+                  className="w-full py-1 text-center text-[11px] text-[#F5F0E6]/55 hover:text-[#F5F0E6]/85 underline underline-offset-2 cursor-pointer"
+                >
+                  Đóng trạng thái chờ và thử lại
+                </button>
+              )}
+
+              {/* Tùy chọn dự phòng khi trình duyệt chặn cửa sổ bật lên */}
+              {!isInAppWebView && error && !unauthorizedDomain && onGoogleRedirectAuth && (
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={() => {
-                    if (isMobileRedirectMode && onGooglePopupAuth) {
-                      void onGooglePopupAuth(tab, preferredName);
-                    } else if (onGoogleRedirectAuth) {
-                      void onGoogleRedirectAuth(tab, preferredName);
-                    }
-                  }}
+                  onClick={() => void onGoogleRedirectAuth(tab, preferredName)}
                   className="min-h-[42px] w-full rounded-xl border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.03] px-4 py-2 text-xs font-medium text-[#FDE68A]/85 hover:border-[#F59E0B]/40 hover:bg-[#F59E0B]/10 active:scale-[0.98] transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {isMobileRedirectMode
-                    ? 'Gặp lỗi chuyển trang? Thử mở bằng cửa sổ bật lên'
-                    : 'Không mở được cửa sổ? Đăng nhập trực tiếp (Chuyển trang)'}
+                  Không mở được cửa sổ? Đăng nhập trực tiếp (Chuyển trang)
                 </button>
               )}
 
