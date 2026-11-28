@@ -5,17 +5,48 @@ class PokerSfxEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
 
-  private ensureContext(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+  private isBlocked(ctx: AudioContext): boolean {
+    const st = ctx.state as string;
+    return st === 'suspended' || st === 'interrupted';
+  }
+
+  private getOrCreateContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
     return this.ctx;
+  }
+
+  public unlock() {
+    const ctx = this.getOrCreateContext();
+    if (!ctx) return;
+    if (this.isBlocked(ctx)) {
+      try {
+        const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch {
+        // ignore
+      }
+      ctx.resume().catch(() => {});
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (this.muted) return null;
+    const ctx = this.getOrCreateContext();
+    if (!ctx) return null;
+    if (this.isBlocked(ctx)) {
+      ctx.resume().catch(() => {});
+    }
+    return ctx;
   }
 
   public setMuted(muted: boolean) {

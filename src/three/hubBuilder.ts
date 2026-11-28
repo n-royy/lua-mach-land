@@ -5,6 +5,7 @@ import {
   buildFestiveGarlandSwag,
   buildHubChristmasDecor,
 } from './christmasDecor';
+import { buildReferenceChurchExterior } from './churchExteriorBuilder';
 import { createDayNightState, updateDayNightState } from './dayNightCycle';
 import {
   buildChillGardenProps,
@@ -691,267 +692,16 @@ export function buildCrossroadsHub(
   ]);
   buildCurvedPath(rightPathCurve, false);
 
-  // --- 4. DESTINATION 1 (LEFT): GRAND LUMINOUS IVORY-MARBLE GOTHIC BASILICA (NHÀ THỜ) ---
+  // --- 4. DESTINATION 1 (LEFT): REDESIGNED 3-DOME STORYBOOK CHURCH EXTERIOR (NHÀ THỜ) ---
   const chapelPos = new THREE.Vector3(-11.6, 0, -7.2);
-  const chapelGroup = new THREE.Group();
+  const chapelExterior = buildReferenceChurchExterior(textures, isMobile);
+  const chapelGroup = chapelExterior.group;
   chapelGroup.position.copy(chapelPos);
   chapelGroup.rotation.y = 0.56;
-
-  // Harmonized warm twilight travertine, weathered limestone & deep indigo-slate roof palette
-  const brightChurchStoneMat = new THREE.MeshStandardMaterial({
-    color: 0xc8b398,
-    map: textures.stoneAlbedo,
-    bumpMap: textures.stoneBump,
-    bumpScale: 0.024,
-    roughness: 0.68,
-    metalness: 0.04,
-  });
-  const brightChurchTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xddccb4,
-    roughness: 0.52,
-    metalness: 0.06,
-  });
-  const brightChurchRoofMat = new THREE.MeshStandardMaterial({
-    color: 0x363242,
-    roughness: 0.52,
-    metalness: 0.22,
-  });
-  const stainedExteriorMat = new THREE.MeshStandardMaterial({
-    color: 0xffdf90,
-    emissive: 0xe69524,
-    emissiveIntensity: 1.05,
-    roughness: 0.22,
-  });
-  const radiantCrossMat = new THREE.MeshStandardMaterial({
-    color: 0xffe69c,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 1.55,
-    roughness: 0.16,
-    metalness: 0.92,
-  });
-
-  // Grand 3-step cream marble ceremonial terrace extending along the elongated basilica
-  const chapelPlinth = new THREE.Mesh(
-    new THREE.BoxGeometry(7.6, 0.32, 13.4),
-    brightChurchTrimMat
-  );
-  chapelPlinth.position.set(0, 0.16, -3.5);
-  chapelPlinth.receiveShadow = true;
-  chapelGroup.add(chapelPlinth);
-
-  const frontStep1 = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.14, 1.4), brightChurchTrimMat);
-  frontStep1.position.set(0, 0.07, 3.2);
-  chapelGroup.add(frontStep1);
-  const frontStep2 = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.14, 0.95), brightChurchTrimMat);
-  frontStep2.position.set(0, 0.21, 2.9);
-  chapelGroup.add(frontStep2);
-
-  // Elongated Luminous Main Basilica Nave (11.6m long!)
-  const chapelBody = new THREE.Mesh(
-    new THREE.BoxGeometry(6.6, 6.8, 11.6),
-    brightChurchStoneMat
-  );
-  chapelBody.position.set(0, 3.7, -3.6);
-  chapelBody.castShadow = !isMobile;
-  chapelBody.receiveShadow = true;
-  chapelGroup.add(chapelBody);
-
-  // Semicircular Rear Apse Rotunda & Conical Dome extending the church silhouette even further
-  const rearApse = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.75, 2.85, 5.8, isMobile ? 12 : 20),
-    brightChurchStoneMat
-  );
-  rearApse.position.set(0, 3.2, -9.4);
-  chapelGroup.add(rearApse);
-
-  const rearApseDome = new THREE.Mesh(
-    new THREE.ConeGeometry(3.0, 2.1, isMobile ? 12 : 20),
-    brightChurchRoofMat
-  );
-  rearApseDome.position.set(0, 7.12, -9.4);
-  chapelGroup.add(rearApseDome);
-
-  // Side Nave Aisles & Sculpted Gothic Buttresses with Luminous Arched Stained-Glass Windows
-  const buttressGeo = new THREE.BoxGeometry(0.42, 7.0, 0.56);
-  const sideWinGeo = new THREE.PlaneGeometry(0.95, 2.65);
-  const sideArchGeo = new THREE.CircleGeometry(0.475, 10, 0, Math.PI);
-  const naveWindowZs = [0.4, -2.2, -4.8, -7.4];
-
-  for (const side of [-1, 1]) {
-    // Low side-aisle gallery wing for authentic basilica depth
-    const aisleWing = new THREE.Mesh(
-      new THREE.BoxGeometry(1.05, 3.6, 10.6),
-      brightChurchTrimMat
-    );
-    aisleWing.position.set(side * 3.72, 2.1, -3.6);
-    chapelGroup.add(aisleWing);
-
-    // Buttress pilasters along the long nave
-    for (const bz of [1.8, -0.9, -3.5, -6.1, -8.7]) {
-      const pilaster = new THREE.Mesh(buttressGeo, brightChurchTrimMat);
-      pilaster.position.set(side * 3.36, 3.8, bz);
-      chapelGroup.add(pilaster);
-    }
-
-    // 4 tall glowing Gothic windows on each long side of the nave
-    for (const wz of naveWindowZs) {
-      const pane = new THREE.Mesh(sideWinGeo, stainedExteriorMat);
-      pane.position.set(side * 3.34, 4.55, wz);
-      pane.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
-      chapelGroup.add(pane);
-
-      const archTop = new THREE.Mesh(sideArchGeo, stainedExteriorMat);
-      archTop.position.set(side * 3.34, 5.87, wz);
-      archTop.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
-      chapelGroup.add(archTop);
-    }
-  }
-
-  // Soaring Pitched Cathedral Gable Roof cleanly seated above the Rose Window (zero front overhang clipping)
-  const roofShape = new THREE.Shape();
-  roofShape.moveTo(-3.9, 0);
-  roofShape.lineTo(0, 3.35);
-  roofShape.lineTo(3.9, 0);
-  roofShape.closePath();
-  const chapelRoof = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(roofShape, { depth: 11.95, bevelEnabled: false }),
-    brightChurchRoofMat
-  );
-  chapelRoof.position.set(0, 7.05, -9.7);
-  chapelRoof.castShadow = !isMobile;
-  chapelGroup.add(chapelRoof);
-
-  // Gilded roof spine trim & front gable gold cornice
-  const roofRidge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 12.0), goldMat);
-  roofRidge.position.set(0, 10.45, -3.72);
-  chapelGroup.add(roofRidge);
-
-  // Twin Graceful Front Gothic Bell Turrets Flanking the Bright Ivory Facade
-  for (const side of [-1, 1]) {
-    const turretBase = new THREE.Mesh(
-      new THREE.BoxGeometry(1.55, 8.6, 1.55),
-      brightChurchTrimMat
-    );
-    turretBase.position.set(side * 3.25, 4.6, 1.75);
-    chapelGroup.add(turretBase);
-
-    const turretBelt = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.2, 1.75), goldMat);
-    turretBelt.position.set(side * 3.25, 8.92, 1.75);
-    chapelGroup.add(turretBelt);
-
-    const turretSpire = new THREE.Mesh(
-      new THREE.ConeGeometry(1.02, 3.6, 8),
-      brightChurchRoofMat
-    );
-    turretSpire.position.set(side * 3.25, 10.8, 1.75);
-    chapelGroup.add(turretSpire);
-
-    const miniCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.1), goldMat);
-    miniCrossV.position.set(side * 3.25, 12.85, 1.75);
-    chapelGroup.add(miniCrossV);
-    const miniCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.1), goldMat);
-    miniCrossH.position.set(side * 3.25, 12.98, 1.75);
-    chapelGroup.add(miniCrossH);
-
-    // Tall glowing front lancet window on each tower
-    const towerWin = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 2.2), stainedExteriorMat);
-    towerWin.position.set(side * 3.25, 6.3, 2.54);
-    chapelGroup.add(towerWin);
-  }
-
-  // Central Gable Spire + Brilliant Radiant Golden Cross Crowning the Basilica
-  const spireBase = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.35, 0.9), brightChurchTrimMat);
-  spireBase.position.set(0, 10.7, 2.0);
-  chapelGroup.add(spireBase);
-
-  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.35, 0.24), radiantCrossMat);
-  crossV.position.set(0, 12.5, 2.0);
-  chapelGroup.add(crossV);
-  const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.24, 0.24), radiantCrossMat);
-  crossH.position.set(0, 12.9, 2.0);
-  chapelGroup.add(crossH);
-
-  const crossHalo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: textures.glowSprite,
-      color: 0xffdf85,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  crossHalo.scale.set(3.6, 3.6, 1);
-  crossHalo.position.set(0, 12.82, 2.06);
-  chapelGroup.add(crossHalo);
-
-  // Grand Luminous Stained-Glass Rose Window & Sculpted Stone Medallion — 100% clear of roof & portico!
-  const roseStoneSurround = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.2, 1.2, 0.16, 32),
-    brightChurchTrimMat
-  );
-  roseStoneSurround.rotation.x = Math.PI / 2;
-  roseStoneSurround.position.set(0, 5.76, 2.25);
-  chapelGroup.add(roseStoneSurround);
-
-  const chapelRose = new THREE.Mesh(
-    new THREE.CircleGeometry(1.06, 32),
-    new THREE.MeshBasicMaterial({ map: textures.roseWindowAlbedo })
-  );
-  chapelRose.position.set(0, 5.76, 2.34);
-  chapelGroup.add(chapelRose);
-
-  const roseOuterRing = new THREE.Mesh(new THREE.TorusGeometry(1.11, 0.08, 10, 36), goldMat);
-  roseOuterRing.position.set(0, 5.76, 2.34);
-  chapelGroup.add(roseOuterRing);
-
-  // Warm Radiant Golden Open Sanctuary Portal Doorway & Pointed Arch Pediment
-  const doorwayGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.35, 3.45),
-    new THREE.MeshBasicMaterial({ color: 0xffe09c })
-  );
-  doorwayGlow.position.set(0, 2.02, 2.23);
-  chapelGroup.add(doorwayGlow);
-
-  // Flanking Cream-Marble Entrance Portico Columns & Gilded Capitals
-  for (const side of [-1, 1]) {
-    for (const offset of [1.45, 2.05]) {
-      const col = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.22, 3.8, 10),
-        brightChurchTrimMat
-      );
-      col.position.set(side * offset, 2.2, 2.48);
-      chapelGroup.add(col);
-      const colCap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.46), goldMat);
-      colCap.position.set(side * offset, 4.12, 2.48);
-      chapelGroup.add(colCap);
-    }
-  }
-  const porticoLintel = new THREE.Mesh(
-    new THREE.BoxGeometry(4.8, 0.32, 0.95),
-    brightChurchTrimMat
-  );
-  porticoLintel.position.set(0, 4.28, 2.48);
-  chapelGroup.add(porticoLintel);
-
-  // Warm Christmas wreath + festive evergreen fairy-light garland welcoming visitors on the exterior Basilica portico
-  const chapelWreath = buildChristmasWreath(0.36);
-  chapelWreath.position.set(0, 4.18, 2.98);
-  chapelGroup.add(chapelWreath);
-
-  const leftPorticoSwag = buildFestiveGarlandSwag(1.85, 0.24, 12);
-  leftPorticoSwag.position.set(-1.35, 4.18, 2.95);
-  chapelGroup.add(leftPorticoSwag);
-  const rightPorticoSwag = buildFestiveGarlandSwag(1.85, 0.24, 12);
-  rightPorticoSwag.position.set(1.35, 4.18, 2.95);
-  chapelGroup.add(rightPorticoSwag);
-
-  const chapelLight = new THREE.PointLight(0xffcf7a, 7.8, 24, 1.45);
-  chapelLight.position.set(0, 4.0, 4.2);
-  chapelGroup.add(chapelLight);
+  const chapelLight = chapelExterior.beaconLight;
   group.add(chapelGroup);
 
-  // Crisp NHÀ THỜ signboard elevated high above the basilica roof — zero occlusion of rose window, cross, or entrance!
+  // Crisp NHÀ THỜ signboard elevated cleanly above the tallest central cross (~14.6m)
   const chapelSign = createSignboardSprite(
     'NHÀ THỜ',
     'Cầu nguyện một mình',
@@ -959,11 +709,11 @@ export function buildCrossroadsHub(
     'rgba(245, 158, 11, 0.48)',
     maxAniso
   );
-  chapelSign.position.set(-11.0, 15.0, -6.1);
+  chapelSign.position.set(-11.0, 15.85, -6.1);
   group.add(chapelSign);
 
-  // Chapel Portal Trigger Ring & Click Proxy (covers elongated basilica + large signboard)
-  const chapelPortalPos = new THREE.Vector3(-10.1, 0, -5.0);
+  // Chapel Portal Trigger Ring & Click Proxy right in front of the curved stone steps
+  const chapelPortalPos = new THREE.Vector3(-10.0, 0, -4.85);
   const chapelRingMat = new THREE.MeshBasicMaterial({
     color: 0xf59e0b,
     transparent: true,
@@ -977,10 +727,10 @@ export function buildCrossroadsHub(
   group.add(chapelRing);
 
   const chapelHitProxy = new THREE.Mesh(
-    new THREE.BoxGeometry(9.5, 12.5, 14.5),
+    new THREE.BoxGeometry(10.5, 14.2, 13.5),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  chapelHitProxy.position.set(-13.2, 5.5, -9.8);
+  chapelHitProxy.position.set(-13.1, 6.8, -9.4);
   chapelHitProxy.rotation.y = 0.56;
   chapelHitProxy.userData.portalId = 'solo_chapel';
   group.add(chapelHitProxy);
@@ -1411,9 +1161,7 @@ export function buildCrossroadsHub(
         if (plazaLamp) {
           plazaLamp.intensity = 0.6 + dayNight.nightFactor * 4.2;
         }
-        stainedExteriorMat.emissiveIntensity = 0.25 + dayNight.nightFactor * 0.9;
-        (crossHalo.material as THREE.SpriteMaterial).opacity =
-          0.25 + dayNight.nightFactor * 0.52;
+        chapelExterior.setNightFactor(dayNight.nightFactor);
       }
 
       const nf = dayNight.nightFactor;

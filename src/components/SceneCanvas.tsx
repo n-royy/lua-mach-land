@@ -66,6 +66,7 @@ interface SceneCanvasProps {
   selfCharacter: CharacterDoc | null;
   walkCommand?: WalkCommand | null;
   churchPosture?: ChurchPosture;
+  churchPostureCommand?: HubPostureCommand | null;
   hubGrottoPosture?: ChurchPosture | null;
   hubPostureCommand?: HubPostureCommand | null;
   cameraResetNonce?: number;
@@ -172,6 +173,7 @@ export function SceneCanvas({
   selfCharacter,
   walkCommand,
   churchPosture = 'sit',
+  churchPostureCommand,
   hubGrottoPosture = null,
   hubPostureCommand,
   cameraResetNonce = 0,
@@ -287,10 +289,13 @@ export function SceneCanvas({
 
   useEffect(() => {
     churchPostureRef.current = churchPosture;
-    if (modeRef.current === 'solo_church') {
-      applyChurchPostureFnRef.current?.(churchPosture);
-    }
   }, [churchPosture]);
+
+  useEffect(() => {
+    if (churchPostureCommand && modeRef.current === 'solo_church') {
+      applyChurchPostureFnRef.current?.(churchPostureCommand.posture);
+    }
+  }, [churchPostureCommand]);
 
   useEffect(() => {
     if (hubPostureCommand && modeRef.current === 'hub') {
@@ -445,12 +450,12 @@ export function SceneCanvas({
     let lastInLaVangZone = false;
     let currentMoveSpeed = 0;
 
-    // Precompute world center of the slightly raised La Vang travertine esplanade (y = 0.12m, R = 9.2m)
+    // Precompute world center of the slightly raised Đài Đức Mẹ esplanade (y = 0.12m, R = 9.4m)
     const laVangPlazaCenterX = LA_VANG_POS.x + Math.sin(LA_VANG_YAW) * 1.8;
     const laVangPlazaCenterZ = LA_VANG_POS.z + Math.cos(LA_VANG_YAW) * 1.8;
     const getHubGroundY = (x: number, z: number): number => {
       const d = Math.hypot(x - laVangPlazaCenterX, z - laVangPlazaCenterZ);
-      return d <= 9.25 ? 0.12 : 0;
+      return d <= 9.45 ? 0.12 : 0;
     };
 
     const reportHubGrottoPosture = (
@@ -613,6 +618,7 @@ export function SceneCanvas({
     let lastNearbyPortal: HubPortalId | null = null;
     let portalTriggeredLock = false;
     let activeSeatIndex = soloChurch.defaultSeatIndex;
+    let activePewSeat: number | null = soloChurch.defaultSeatIndex;
     let lastReportedPosture: ChurchPosture = 'sit';
     let lastSyncedMode: SceneMode | null = null;
 
@@ -694,15 +700,18 @@ export function SceneCanvas({
       if (currentMode === 'solo_church') {
         if (!preservePosition) {
           activeSeatIndex = soloChurch.defaultSeatIndex;
+          activePewSeat = churchPostureRef.current === 'stand' ? null : soloChurch.defaultSeatIndex;
         }
         const own = selfCharacterRef.current ?? { ...FALLBACK_GUEST_CHAR };
         const seat = soloChurch.seats[activeSeatIndex] ?? soloChurch.seats[soloChurch.defaultSeatIndex];
         const p = churchPostureRef.current;
         const poseMode = p === 'kneel' ? 'kneeling' : p === 'stand' ? 'standing' : 'seated';
         const targetPos = getSeatPosForPosture(activeSeatIndex, p);
+        const keepFreePos =
+          prevPos !== null && (p === 'stand' || (p === 'kneel' && activePewSeat === null));
         const avatar = buildPrayerAvatar(own, textures, true, 0, poseMode);
-        avatar.group.position.copy(prevPos && p === 'stand' ? prevPos : targetPos);
-        if (prevYaw !== null && p === 'stand') {
+        avatar.group.position.copy(keepFreePos ? prevPos! : targetPos);
+        if (prevYaw !== null && keepFreePos) {
           avatar.group.rotation.set(0, prevYaw, 0);
         } else {
           faceTargetYaw(avatar.group, seat.lookAt.x, seat.lookAt.z);
@@ -835,9 +844,25 @@ export function SceneCanvas({
     const glidePos = new THREE.Vector3();
     const glideTarget = new THREE.Vector3();
 
+    const findNearestChurchSeatIndex = (): number => {
+      if (!selfAvatarHandle || soloChurch.seats.length === 0) return soloChurch.defaultSeatIndex;
+      const cur = selfAvatarHandle.group.position;
+      let bestIdx = soloChurch.defaultSeatIndex;
+      let bestDist = Infinity;
+      for (const s of soloChurch.seats) {
+        const d = Math.hypot(s.sitPosition.x - cur.x, s.sitPosition.z - cur.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = s.index;
+        }
+      }
+      return bestIdx;
+    };
+
     const placeAtPewWithPosture = (seatIdx: number, posture: ChurchPosture) => {
       const seat = soloChurch.seats[seatIdx] ?? soloChurch.seats[soloChurch.defaultSeatIndex];
       activeSeatIndex = seat.index;
+      activePewSeat = posture === 'stand' ? null : seat.index;
       hasWalkTarget = false;
       walkMarker.visible = false;
       const targetPos = getSeatPosForPosture(seat.index, posture);
@@ -853,8 +878,64 @@ export function SceneCanvas({
       reportPosture(posture);
       // Intentionally preserve the user's exact current camera position, zoom, and look angle in TPP
     };
+
     applyChurchPostureFnRef.current = (posture: ChurchPosture) => {
-      placeAtPewWithPosture(activeSeatIndex, posture);
+      if (!selfAvatarHandle) return;
+
+      if (posture === 'stand') {
+        pendingPewSeat = null;
+        if (activePewSeat !== null) {
+          placeAtPewWithPosture(activePewSeat, 'stand');
+        } else {
+          selfAvatarHandle.setPosture('stand');
+          reportPosture('stand');
+        }
+        return;
+      }
+
+      if (posture === 'kneel') {
+        pendingPewSeat = null;
+        if (activePewSeat !== null) {
+          placeAtPewWithPosture(activePewSeat, 'kneel');
+          return;
+        }
+        // Kneel gracefully right in place anywhere inside the church facing the main sanctuary altar!
+        hasWalkTarget = false;
+        walkMarker.visible = false;
+        const altar = soloChurch.walkBounds.altarLookAt;
+        const kneelYaw = faceTargetYaw(selfAvatarHandle.group, altar.x, altar.z);
+        selfAvatarHandle.setPosture('kneel');
+        if (cameraPerspectiveRef.current === 'fpp') {
+          fppTargetYaw = kneelYaw;
+          fppTargetPitch = 0.04;
+        }
+        reportPosture('kneel');
+        return;
+      }
+
+      // posture === 'sit': sit on active pew, or smoothly walk to the nearest pew seat to sit!
+      if (activePewSeat !== null) {
+        placeAtPewWithPosture(activePewSeat, 'sit');
+        return;
+      }
+      const nearestIdx = findNearestChurchSeatIndex();
+      const seat = soloChurch.seats[nearestIdx];
+      if (!seat) return;
+      const cur = selfAvatarHandle.group.position;
+      const dCur = Math.hypot(seat.sitPosition.x - cur.x, seat.sitPosition.z - cur.z);
+      if (dCur > 1.25) {
+        activeSeatIndex = nearestIdx;
+        pendingPewSeat = { seatIndex: nearestIdx, posture: 'sit' };
+        selfAvatarHandle.setPosture('stand');
+        reportPosture('stand');
+        selfWalkTarget.copy(seat.sitPosition);
+        hasWalkTarget = true;
+        walkMarker.position.set(seat.sitPosition.x, 0.04, seat.sitPosition.z);
+        walkMarker.visible = true;
+      } else {
+        pendingPewSeat = null;
+        placeAtPewWithPosture(nearestIdx, 'sit');
+      }
     };
 
     // PUBG-Style Dual Perspective State (TPP Over-the-Shoulder <-> FPP Eye-Level)
@@ -862,7 +943,7 @@ export function SceneCanvas({
     let fppYaw = hub.spawnYaw;
     let fppTargetPitch = -0.04;
     let fppPitch = -0.04;
-    let fppEyeHeight = 1.56;
+    let fppEyeHeight = 1.05;
     let fppBobPhase = 0;
     let fppBobBlend = 0;
     let fppDragPointerId: number | null = null;
@@ -874,15 +955,17 @@ export function SceneCanvas({
 
     const getSelfBodyScale = (): number => {
       const bs = selfCharacterRef.current?.bodyScale;
-      if (bs === 'compact') return 0.9;
-      if (bs === 'tall') return 1.1;
-      return 1.0;
+      const isFemale = selfCharacterRef.current?.gender === 'female';
+      const base = bs === 'compact' ? 0.93 : bs === 'tall' ? 1.06 : 1.0;
+      return isFemale ? base * 0.97 : base;
     };
 
     const getSelfEyeHeight = (): number => {
       const scale = getSelfBodyScale();
       const posture = selfAvatarHandle?.getPosture() ?? 'stand';
-      const base = posture === 'kneel' ? 1.02 : posture === 'sit' ? 1.22 : 1.56;
+      // Matches exact 1.44m chibi rig eye center: stand=1.05, sit=1.22 (on 0.495m seat), kneel=0.86 above kneeler/floor
+      if (posture === 'sit') return 0.495 + 0.72 * scale;
+      const base = posture === 'kneel' ? 0.86 : 1.05;
       return base * scale;
     };
 
@@ -902,37 +985,37 @@ export function SceneCanvas({
         const eyeY = getSelfEyeHeight();
         const posture = selfAvatarHandle?.getPosture() ?? 'sit';
         if (posture !== 'stand') {
-          // Balanced cathedral nave composition: frames the seated/kneeling player cleanly in foreground
-          // while centering the grand aisle, morning sunbeams, High Altar & Crucifix (never pushed left!)
-          const distBack = isPortrait ? 4.2 : 3.45;
-          const camX = THREE.MathUtils.clamp(THREE.MathUtils.lerp(p.x, 0, 0.72), -5.8, 5.8);
-          const camY = THREE.MathUtils.clamp(p.y + eyeY + (isPortrait ? 1.1 : 0.88), 1.75, 10.2);
+          // Balanced cathedral nave composition: frames the seated/kneeling chibi cleanly in foreground
+          // while centering the grand aisle, morning sunbeams, High Altar & Crucifix
+          const distBack = isPortrait ? 3.85 : 3.2;
+          const camX = THREE.MathUtils.clamp(THREE.MathUtils.lerp(p.x, 0, 0.7), -5.8, 5.8);
+          const camY = THREE.MathUtils.clamp(p.y + eyeY + (isPortrait ? 0.95 : 0.78), 1.6, 10.2);
           const camZ = THREE.MathUtils.clamp(p.z + distBack, -11.5, 25.5);
           outPos.set(camX, camY, camZ);
           outTarget.set(
-            THREE.MathUtils.lerp(p.x, 0, 0.78),
-            2.02,
+            THREE.MathUtils.lerp(p.x, 0, 0.76),
+            1.88,
             THREE.MathUtils.clamp(p.z - 2.6, -20.0, 22.0)
           );
           return;
         }
 
-        // Standing/walking inside the church: smooth PUBG behind-the-shoulder TPP
-        const distBack = isPortrait ? 3.8 : 3.15;
-        const shoulderR = 0.22;
-        outTarget.set(p.x + rightX * 0.1, p.y + eyeY - 0.08, p.z + rightZ * 0.1);
+        // Standing/walking inside the church: smooth PUBG behind-the-shoulder TPP framed for chibi height
+        const distBack = isPortrait ? 3.55 : 2.95;
+        const shoulderR = 0.2;
+        outTarget.set(p.x + rightX * 0.08, p.y + eyeY + 0.02, p.z + rightZ * 0.08);
         outPos.set(
           THREE.MathUtils.clamp(p.x - fwdX * distBack + rightX * shoulderR, -9.8, 9.8),
-          THREE.MathUtils.clamp(p.y + eyeY + 0.56, 1.35, 10.6),
+          THREE.MathUtils.clamp(p.y + eyeY + 0.65, 1.35, 10.6),
           THREE.MathUtils.clamp(p.z - fwdZ * distBack + rightZ * shoulderR, -13.2, 26.2)
         );
         return;
       }
 
-      const distBack = isPortrait ? 6.5 : 5.4;
-      const shoulderR = 0.36;
-      const camUp = isPortrait ? 3.15 : 2.68;
-      outTarget.set(p.x + rightX * 0.22, p.y + 1.48, p.z + rightZ * 0.22);
+      const distBack = isPortrait ? 5.85 : 4.95;
+      const shoulderR = 0.3;
+      const camUp = isPortrait ? 2.75 : 2.32;
+      outTarget.set(p.x + rightX * 0.18, p.y + 1.04, p.z + rightZ * 0.18);
       outPos.set(
         p.x - fwdX * distBack + rightX * shoulderR,
         p.y + camUp,
@@ -1410,7 +1493,7 @@ export function SceneCanvas({
           }
           if (typeof chosenIdx === 'number') {
             const targetPosture =
-              churchPostureRef.current === 'kneel' ? 'kneel' : 'sit';
+              churchPostureRef.current === 'kneel' && activePewSeat !== null ? 'kneel' : 'sit';
             const seatPos = getSeatPosForPosture(chosenIdx, targetPosture);
             const curPos = selfAvatarHandle.group.position;
             const distToSeat = Math.hypot(seatPos.x - curPos.x, seatPos.z - curPos.z);
@@ -1418,8 +1501,10 @@ export function SceneCanvas({
             if (distToSeat > 1.25) {
               // Walk naturally like a human over to the chosen pew seat, then sit/kneel!
               activeSeatIndex = chosenIdx;
+              activePewSeat = null;
               pendingPewSeat = { seatIndex: chosenIdx, posture: targetPosture };
               selfAvatarHandle.setPosture('stand');
+              reportPosture('stand');
               selfWalkTarget.copy(seatPos);
               hasWalkTarget = true;
               walkMarker.position.set(seatPos.x, 0.04, seatPos.z);
@@ -1438,6 +1523,7 @@ export function SceneCanvas({
           const tx = THREE.MathUtils.clamp(_hitPoint.x, bounds.minX, bounds.maxX);
           const tz = THREE.MathUtils.clamp(_hitPoint.z, bounds.minZ, bounds.maxZ);
           pendingPewSeat = null;
+          activePewSeat = null;
           selfAvatarHandle.setPosture('stand');
           reportPosture('stand');
           selfWalkTarget.set(tx, bounds.floorY, tz);
@@ -1665,11 +1751,16 @@ export function SceneCanvas({
           facePondOnArrive = false;
           if (selfAvatarHandle.getPosture() !== 'stand') {
             selfAvatarHandle.setPosture('stand');
-            if (currentMode === 'solo_church') reportPosture('stand');
+            if (currentMode === 'solo_church') {
+              activePewSeat = null;
+              reportPosture('stand');
+            }
             if (currentMode === 'hub') {
               activeHubGrottoSeat = null;
               reportHubGrottoPosture(null, null);
             }
+          } else if (currentMode === 'solo_church' && activePewSeat !== null) {
+            activePewSeat = null;
           }
           if (cameraPerspectiveRef.current === 'fpp') {
             _camForward.set(Math.sin(fppYaw), 0, Math.cos(fppYaw));
@@ -1804,7 +1895,16 @@ export function SceneCanvas({
           currentMoveSpeed = THREE.MathUtils.damp(currentMoveSpeed, 0, 10, delta);
         }
 
-        pos.y = currentMode === 'hub' ? getHubGroundY(pos.x, pos.z) : bounds.floorY;
+        const targetGroundY =
+          currentMode === 'hub'
+            ? getHubGroundY(pos.x, pos.z)
+            : currentMode === 'solo_church' &&
+                !isWalking &&
+                activePewSeat !== null &&
+                selfAvatarHandle.getPosture() === 'kneel'
+              ? (soloChurch.seats[activePewSeat]?.kneelPosition.y ?? bounds.floorY)
+              : bounds.floorY;
+        pos.y = THREE.MathUtils.damp(pos.y, targetGroundY, 16, delta);
         selfIsWalking = isWalking;
         selfAvatarHandle.setWalking(isWalking);
 

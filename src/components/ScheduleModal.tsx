@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CalendarClock, Clock, Compass, Lock, MapPin, Music, Users, X } from 'lucide-react';
 import {
-  SAMPLE_SCHEDULES,
   SANCTUARIES,
   TAIZE_CHANTS,
   type SanctuaryConfig,
@@ -11,13 +10,13 @@ import type { CharacterDoc, PrayerScheduleDoc } from '../firebase/firestoreServi
 import {
   getScheduleAvailability,
   sortSchedulesByDateTime,
-  toLocalDateInputValue,
 } from '../utils/scheduleTime';
 
 interface ScheduleModalProps {
   open: boolean;
   isAuthenticated: boolean;
   schedules: PrayerScheduleDoc[];
+  schedulesLoaded?: boolean;
   resolvedSanctuaries?: SanctuaryConfig[];
   activeScheduleId: string;
   attendees: CharacterDoc[];
@@ -31,6 +30,7 @@ export function ScheduleModal({
   open,
   isAuthenticated,
   schedules,
+  schedulesLoaded = true,
   resolvedSanctuaries,
   activeScheduleId,
   attendees,
@@ -49,20 +49,10 @@ export function ScheduleModal({
   }, [open]);
 
   const sanctuaryList = resolvedSanctuaries ?? SANCTUARIES;
-  const hasFirestoreSchedules = schedules.length > 0;
-  const todayStr = toLocalDateInputValue(now);
-
-  const displaySchedules: { doc: PrayerScheduleDoc; isReal: boolean }[] = hasFirestoreSchedules
-    ? sortSchedulesByDateTime(schedules, now).map((s) => ({ doc: s, isReal: true }))
-    : sortSchedulesByDateTime(
-        SAMPLE_SCHEDULES.map((s, idx) => ({
-          ...s,
-          scheduledDate: todayStr,
-          id: `sample-${idx}`,
-          createdBy: 'system',
-        })),
-        now
-      ).map((s) => ({ doc: s, isReal: false }));
+  const displaySchedules: { doc: PrayerScheduleDoc; isReal: boolean }[] = sortSchedulesByDateTime(
+    schedules,
+    now
+  ).map((s) => ({ doc: s, isReal: true }));
 
   return (
     <AnimatePresence>
@@ -143,20 +133,34 @@ export function ScheduleModal({
 
               {/* Schedule Cards */}
               <div className="space-y-3">
-                {displaySchedules.map(({ doc: sched, isReal }) => {
-                  const landmark =
-                    sanctuaryList.find((s) => s.id === sched.sanctuaryId) ?? sanctuaryList[0];
-                  const chant =
-                    TAIZE_CHANTS.find((c) => c.id === sched.chantId) ?? TAIZE_CHANTS[0];
-                  const isJoined = activeScheduleId === sched.id;
-                  const av = getScheduleAvailability(sched, now);
-                  const attendeeCount = attendees.filter(
-                    (a) =>
-                      a.isAttending &&
-                      (isReal
-                        ? a.activeScheduleId === sched.id
-                        : a.sanctuaryId === sched.sanctuaryId)
-                  ).length;
+                {displaySchedules.length === 0 ? (
+                  <div className="rounded-xl border border-[#F5F0E6]/10 bg-[#0D0B0A]/65 px-5 py-8 text-center space-y-1.5">
+                    <p className="text-sm font-medium text-[#F5F0E6]/85">
+                      {schedulesLoaded
+                        ? 'Hiện chưa có khung giờ cầu nguyện cộng đoàn nào.'
+                        : 'Đang tải lịch cầu nguyện từ hệ thống...'}
+                    </p>
+                    {schedulesLoaded && (
+                      <p className="text-xs text-[#F5F0E6]/55">
+                        Bạn có thể ghé Nhà Thờ hoặc Đài Đức Mẹ để cầu nguyện riêng bất cứ lúc nào.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  displaySchedules.map(({ doc: sched, isReal }) => {
+                    const landmark =
+                      sanctuaryList.find((s) => s.id === sched.sanctuaryId) ?? sanctuaryList[0];
+                    const chant =
+                      TAIZE_CHANTS.find((c) => c.id === sched.chantId) ?? TAIZE_CHANTS[0];
+                    const isJoined = activeScheduleId === sched.id;
+                    const av = getScheduleAvailability(sched, now);
+                    const attendeeCount = attendees.filter(
+                      (a) =>
+                        a.isAttending &&
+                        (isReal
+                          ? a.activeScheduleId === sched.id
+                          : a.sanctuaryId === sched.sanctuaryId)
+                    ).length;
 
                   return (
                     <div
@@ -258,7 +262,7 @@ export function ScheduleModal({
                       </div>
                     </div>
                   );
-                })}
+                }))}
               </div>
             </div>
           </motion.div>

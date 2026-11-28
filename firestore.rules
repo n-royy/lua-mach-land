@@ -308,8 +308,8 @@ service cloud.firestore {
     // /schedules/{scheduleId} — Admin-Controlled Prayer Sessions
     // =========================================================================
     match /schedules/{scheduleId} {
-      allow get: if isSignedIn() && isValidId(scheduleId) && existing().status in ['scheduled', 'live', 'ended'];
-      allow list: if isSignedIn() && resource.data.status in ['scheduled', 'live', 'ended'];
+      allow get: if isValidId(scheduleId) && existing().status in ['scheduled', 'live', 'ended'];
+      allow list: if resource.data.status in ['scheduled', 'live', 'ended'];
 
       allow create: if isVerifiedUser()
         && isValidId(scheduleId)
@@ -338,8 +338,8 @@ service cloud.firestore {
     // /sanctuary_configs/{sanctuaryId} — Admin-Customizable 3D Landmarks & Statues
     // =========================================================================
     match /sanctuary_configs/{sanctuaryId} {
-      allow get: if isSignedIn() && isValidSanctuary(sanctuaryId) && existing().visibility == 'public';
-      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow get: if isValidSanctuary(sanctuaryId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
 
       allow create: if isVerifiedUser()
         && isValidSanctuary(sanctuaryId)

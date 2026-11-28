@@ -1332,9 +1332,9 @@ export function buildSoloChurch(
       pew.add(midLeg);
     }
 
-    // Cushioned wooden kneeler rail in front of the pew (-z side)
-    const kneelerBoard = new THREE.Mesh(new THREE.BoxGeometry(pewW - 0.2, 0.07, 0.22), pewCushionMat);
-    kneelerBoard.position.set(0, 0.16, -0.54);
+    // Cushioned wooden kneeler rail in front of the pew (-z side, top surface at y = 0.195m)
+    const kneelerBoard = new THREE.Mesh(new THREE.BoxGeometry(pewW - 0.2, 0.07, 0.24), pewCushionMat);
+    kneelerBoard.position.set(0, 0.16, -0.68);
     pew.add(kneelerBoard);
 
     group.add(pew);
@@ -1348,9 +1348,9 @@ export function buildSoloChurch(
     orderedOffsets.forEach((offsetX, slotOnPew) => {
       const seatX = centerX + offsetX;
       const seatIndex = seats.length;
-      const sitPosition = new THREE.Vector3(seatX, 0, z - 0.04);
-      const kneelPosition = new THREE.Vector3(seatX, 0, z - 0.54);
-      const standPosition = new THREE.Vector3(seatX, 0, z - 0.46);
+      const sitPosition = new THREE.Vector3(seatX, 0, z - 0.09);
+      const kneelPosition = new THREE.Vector3(seatX, 0.195, z - 0.66);
+      const standPosition = new THREE.Vector3(seatX, 0, z - 0.39);
 
       // Wide-angle 360° interior panorama framing along the elongated grand cathedral nave
       const camPos = new THREE.Vector3(0, 3.55, Math.min(18.5, z + 7.6));

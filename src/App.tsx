@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import { TaizeAudioEngine, type VocalLanguageMode } from './audio/AudioEngine';
+import { pokerSfx } from './game/pokerSfx';
 import { AdminSite } from './components/AdminSite';
 import { AuthScreen } from './components/AuthScreen';
 import { BottomDock, type DockPopover } from './components/BottomDock';
@@ -180,6 +181,7 @@ export default function App() {
   const [nearbyPortal, setNearbyPortal] = useState<HubPortalId | null>(null);
   const [walkCommand, setWalkCommand] = useState<WalkCommand | null>(null);
   const [churchPosture, setChurchPosture] = useState<ChurchPosture>('sit');
+  const [churchPostureCommand, setChurchPostureCommand] = useState<HubPostureCommand | null>(null);
   const [hubGrottoPosture, setHubGrottoPosture] = useState<ChurchPosture | null>(null);
   const [hubBenchZone, setHubBenchZone] = useState<'lavang' | 'garden' | null>(null);
   const [inLaVangZone, setInLaVangZone] = useState(false);
@@ -218,9 +220,10 @@ export default function App() {
   const [charModalOpen, setCharModalOpen] = useState(false);
   const [charSaving, setCharSaving] = useState(false);
 
-  // Live Firestore collections (attached strictly when authenticated)
+  // Live Firestore collections (schedules & sanctuary configs shared with Guests and Signed-in Users)
   const [attendingCharacters, setAttendingCharacters] = useState<CharacterDoc[]>([]);
   const [schedules, setSchedules] = useState<PrayerScheduleDoc[]>([]);
+  const [schedulesLoaded, setSchedulesLoaded] = useState(false);
   const [firestoreIntentions, setFirestoreIntentions] = useState<FirestoreIntentionDoc[]>([]);
   const [savedSanctuaryDocs, setSavedSanctuaryDocs] = useState<
     Partial<Record<SanctuaryId, SanctuaryConfigFirestoreDoc>>
@@ -252,11 +255,12 @@ export default function App() {
 
   // Audio, Sung Vocals & Bilingual Display (Vietnamese & English Only)
   const audioRef = useRef<TaizeAudioEngine | null>(null);
+  const userMutedAudioRef = useRef(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [naturePlaying, setNaturePlaying] = useState(false);
   const [vocalLang, setVocalLang] = useState<VocalLanguageMode>('vi');
   const [displayLang, setDisplayLang] = useState<DisplayLanguage>('both');
-  const [volume, setVolume] = useState(0.58);
+  const [volume, setVolume] = useState(0.78);
   const [chantId, setChantId] = useState<string>(TAIZE_CHANTS[0].id);
   const [chantLineIndex, setChantLineIndex] = useState(0);
   const [showLyrics, setShowLyrics] = useState(true);
@@ -376,16 +380,40 @@ export default function App() {
     });
   }, [showSubtleToast]);
 
-  // Initialize Web Audio Engine once
+  // Initialize Web Audio Engine once + global mobile gesture unlock & tab-return resume
   useEffect(() => {
     const engine = new TaizeAudioEngine();
     audioRef.current = engine;
+
+    const handleUserGestureUnlock = () => {
+      engine.unlock();
+      pokerSfx.unlock();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        engine.unlock();
+      }
+    };
+
+    window.addEventListener('pointerdown', handleUserGestureUnlock, { passive: true, capture: true });
+    window.addEventListener('touchend', handleUserGestureUnlock, { passive: true, capture: true });
+    window.addEventListener('click', handleUserGestureUnlock, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      window.removeEventListener('pointerdown', handleUserGestureUnlock, true);
+      window.removeEventListener('touchend', handleUserGestureUnlock, true);
+      window.removeEventListener('click', handleUserGestureUnlock, true);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       engine.dispose();
       audioRef.current = null;
     };
   }, []);
 
+  const isInChurchZone =
+    siteMode === 'user' && (userZone === 'solo' || userZone === 'community');
+  const isInHubCourtyard = siteMode === 'user' && userZone === 'hub';
   const isInstrumentalOnlyZone = siteMode !== 'user' || userZone !== 'community';
 
   // Keep audio engine strictly in soft melodic instrumental mode outside Community Prayer
@@ -393,20 +421,84 @@ export default function App() {
     audioRef.current?.setInstrumentalOnly(isInstrumentalOnlyZone);
   }, [isInstrumentalOnlyZone]);
 
+  // Strict zone soundscape separation:
+  // - Outside in Hub courtyard (ngoài sảnh): chirping birds + wind + rustling leaves ONLY (no church organ/chimes)
+  // - Inside Church / Community Sanctuary (trong nhà thờ): church music ONLY (no outdoor hub birds)
+  // - Recreation Lounge / Admin: quiet background (poker SFX only)
+  useEffect(() => {
+    const engine = audioRef.current;
+    if (!engine || !entered) return;
+
+    if (isInHubCourtyard) {
+      engine.stopMusic();
+      setMusicPlaying(false);
+      engine.setVolume(volume);
+      engine.startHubAmbience();
+    } else if (isInChurchZone) {
+      engine.stopHubAmbience();
+      engine.setInstrumentalOnly(userZone === 'solo');
+      engine.setVolume(Math.max(0.65, volume));
+      engine.setVocalLanguage(vocalLang);
+      engine.setChordKey(userZone === 'solo' ? 'f' : activeChant.chordKey);
+      if (!userMutedAudioRef.current) {
+        engine.startMusic();
+        setMusicPlaying(true);
+      }
+    } else {
+      engine.stopHubAmbience();
+      engine.stopMusic();
+      setMusicPlaying(false);
+    }
+  }, [entered, isInHubCourtyard, isInChurchZone, userZone, vocalLang, activeChant.chordKey, volume]);
+
   const unlockAndStartAudio = useCallback(
     (selectedChantKey = activeChant.chordKey) => {
       const engine = audioRef.current;
       if (!engine) return;
-      engine.setInstrumentalOnly(isInstrumentalOnlyZone);
+      engine.unlock();
       engine.setVolume(volume);
-      engine.setVocalLanguage(vocalLang);
-      engine.setChordKey(selectedChantKey);
-      engine.startMusic();
-      engine.playPrayerChime();
-      setMusicPlaying(true);
+
+      if (isInChurchZone) {
+        userMutedAudioRef.current = false;
+        engine.stopHubAmbience();
+        engine.setInstrumentalOnly(isInstrumentalOnlyZone);
+        engine.setVocalLanguage(vocalLang);
+        engine.setChordKey(selectedChantKey);
+        engine.startMusic();
+        engine.playPrayerChime();
+        setMusicPlaying(true);
+      } else if (isInHubCourtyard) {
+        engine.stopMusic();
+        setMusicPlaying(false);
+        engine.startHubAmbience();
+      }
     },
-    [isInstrumentalOnlyZone, volume, vocalLang, activeChant.chordKey]
+    [isInChurchZone, isInHubCourtyard, isInstrumentalOnlyZone, volume, vocalLang, activeChant.chordKey]
   );
+
+  // If user entered via auto-restored session (e.g. mobile reload or redirect return),
+  // seamlessly wake the active zone soundscape on their very first tap anywhere.
+  useEffect(() => {
+    if (!entered) return;
+    const onFirstTap = () => {
+      const engine = audioRef.current;
+      if (!engine) return;
+      engine.unlock();
+      if (isInHubCourtyard) {
+        engine.startHubAmbience();
+      } else if (isInChurchZone && !musicPlaying && !userMutedAudioRef.current) {
+        unlockAndStartAudio();
+      }
+    };
+    window.addEventListener('pointerdown', onFirstTap, { once: true, passive: true });
+    window.addEventListener('touchend', onFirstTap, { once: true, passive: true });
+    window.addEventListener('click', onFirstTap, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstTap);
+      window.removeEventListener('touchend', onFirstTap);
+      window.removeEventListener('click', onFirstTap);
+    };
+  }, [entered, isInHubCourtyard, isInChurchZone, musicPlaying, unlockAndStartAudio]);
 
   // Complete Google Sign-In after mobile redirect (signInWithRedirect)
   useEffect(() => {
@@ -480,9 +572,7 @@ export default function App() {
         setUserProfile(null);
         setUserCharacter(null);
         setAttendingCharacters([]);
-        setSchedules([]);
         setFirestoreIntentions([]);
-        setSavedSanctuaryDocs({});
         setPokerWallets([]);
         setAuthReady(true);
         return;
@@ -520,7 +610,23 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Attach real-time Firestore listeners ONLY when authenticated & authReady
+  // Public real-time Firestore listeners (Admin-managed schedules & sanctuary configs shared by Guests and Users)
+  useEffect(() => {
+    const unsubSchedules = subscribePrayerSchedules((list) => {
+      setSchedules(list);
+      setSchedulesLoaded(true);
+    });
+    const unsubSanctuaries = subscribeSanctuaryConfigs((configMap) => {
+      setSavedSanctuaryDocs(configMap);
+    });
+
+    return () => {
+      unsubSchedules();
+      unsubSanctuaries();
+    };
+  }, []);
+
+  // Authenticated-only real-time Firestore listeners
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
 
@@ -529,21 +635,13 @@ export default function App() {
       const mine = chars.find((c) => c.uid === firebaseUser.uid);
       if (mine) setUserCharacter(mine);
     });
-    const unsubSchedules = subscribePrayerSchedules((list) => {
-      setSchedules(list);
-    });
     const unsubIntentions = subscribeCommunityIntentions((list) => {
       setFirestoreIntentions(list);
-    });
-    const unsubSanctuaries = subscribeSanctuaryConfigs((configMap) => {
-      setSavedSanctuaryDocs(configMap);
     });
 
     return () => {
       unsubChars();
-      unsubSchedules();
       unsubIntentions();
-      unsubSanctuaries();
     };
   }, [authReady, firebaseUser]);
 
@@ -815,7 +913,13 @@ export default function App() {
       if (nextZone === 'hub') {
         setActiveScheduleId('');
         setActiveSampleSchedule(null);
-        audioRef.current?.setInstrumentalOnly(true);
+        const engine = audioRef.current;
+        if (engine) {
+          engine.unlock();
+          engine.stopMusic();
+          setMusicPlaying(false);
+          engine.startHubAmbience();
+        }
         showSubtleToast('Quay lại Ngã Rẽ · Chọn con đường di chuyển');
       } else if (nextZone === 'solo') {
         setActiveScheduleId('');
@@ -824,10 +928,12 @@ export default function App() {
         // Soft melodic instrumental church music ONLY — zero spoken narration guide!
         const engine = audioRef.current;
         if (engine) {
+          engine.unlock();
+          engine.stopHubAmbience();
           engine.setInstrumentalOnly(true);
-          engine.setVolume(Math.min(volume, 0.46));
+          engine.setVolume(Math.max(0.65, volume));
           engine.setChordKey('f');
-          if (!musicPlaying) {
+          if (!userMutedAudioRef.current) {
             engine.startMusic();
             setMusicPlaying(true);
           }
@@ -835,10 +941,25 @@ export default function App() {
         }
         showSubtleToast('Bạn đã vào Nhà Thờ · Ngồi hướng về Thánh Giá');
       } else if (nextZone === 'recreation') {
-        audioRef.current?.setInstrumentalOnly(true);
+        const engine = audioRef.current;
+        if (engine) {
+          engine.stopHubAmbience();
+          engine.stopMusic();
+          setMusicPlaying(false);
+        }
         showSubtleToast('Đang ở Khu Giải Trí & Chờ Giờ Cầu Nguyện');
       } else {
-        audioRef.current?.setInstrumentalOnly(false);
+        const engine = audioRef.current;
+        if (engine) {
+          engine.unlock();
+          engine.stopHubAmbience();
+          engine.setInstrumentalOnly(false);
+          if (!userMutedAudioRef.current) {
+            engine.startMusic();
+            setMusicPlaying(true);
+          }
+          engine.playPrayerChime();
+        }
         showSubtleToast('Bạn đã bước vào không gian cầu nguyện theo lịch cộng đoàn');
       }
     },
@@ -852,7 +973,7 @@ export default function App() {
     ]
   );
 
-  const handleChangeChurchPosture = useCallback(
+  const syncChurchPostureState = useCallback(
     (nextPosture: ChurchPosture) => {
       setChurchPosture(nextPosture);
       const mappedPosture =
@@ -871,10 +992,21 @@ export default function App() {
     [firebaseUser, userCharacter]
   );
 
+  const handleChangeChurchPosture = useCallback(
+    (nextPosture: ChurchPosture) => {
+      setChurchPostureCommand((prev) => ({
+        posture: nextPosture,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+      syncChurchPostureState(nextPosture);
+    },
+    [syncChurchPostureState]
+  );
+
   const handleWalkToDestination = useCallback((portalId: HubPortalId | 'la_vang') => {
     setWalkCommand((prev) => ({ portalId, nonce: (prev?.nonce ?? 0) + 1 }));
     if (portalId === 'la_vang') {
-      showSubtleToast('Đang tiến về Thánh Địa La Vang · Chạm ghế đá để ngồi cầu nguyện');
+      showSubtleToast('Đang tiến về Đài Đức Mẹ · Chạm ghế đá trắng để ngồi cầu nguyện');
     }
   }, [showSubtleToast]);
 
@@ -917,13 +1049,15 @@ export default function App() {
         else if (data.posture === 'standing') setChurchPosture('stand');
 
         setCharModalOpen(false);
-        audioRef.current?.playPrayerChime();
+        if (isInChurchZone) {
+          audioRef.current?.playPrayerChime();
+        }
         showSubtleToast(`Đã lưu tùy chỉnh nhân vật "${data.characterName}"`);
       } finally {
         setCharSaving(false);
       }
     },
-    [firebaseUser, userCharacter, showSubtleToast]
+    [firebaseUser, userCharacter, isInChurchZone, showSubtleToast]
   );
 
   // Switch Sanctuary manually -> switches to Free Prayer mode & moves user's 3D character
@@ -961,10 +1095,19 @@ export default function App() {
       setChantId(sched.chantId);
       setChantLineIndex(0);
       const foundChant = TAIZE_CHANTS.find((c) => c.id === sched.chantId) ?? TAIZE_CHANTS[0];
-      audioRef.current?.setInstrumentalOnly(false);
-      audioRef.current?.setChordKey(foundChant.chordKey);
-      audioRef.current?.updateSanctuaryNatureProfile(sched.sanctuaryId);
-      audioRef.current?.playPrayerChime();
+      const engine = audioRef.current;
+      if (engine) {
+        engine.unlock();
+        engine.stopHubAmbience();
+        engine.setInstrumentalOnly(false);
+        engine.setChordKey(foundChant.chordKey);
+        engine.updateSanctuaryNatureProfile(sched.sanctuaryId);
+        if (!userMutedAudioRef.current) {
+          engine.startMusic();
+          setMusicPlaying(true);
+        }
+        engine.playPrayerChime();
+      }
 
       if (isRealFirestoreDoc) {
         setActiveScheduleId(sched.id);
@@ -1119,30 +1262,38 @@ export default function App() {
       }
       setIntentionIndex(0);
       setPrayerSpawnTrigger((n) => n + 1);
-      audioRef.current?.playPrayerChime();
+      if (isInChurchZone) {
+        audioRef.current?.playPrayerChime();
+      }
       showSubtleToast('Ngọn nến cầu nguyện của bạn đã được thắp sáng');
     },
-    [firebaseUser, activeCharacter, sanctuaryId, showSubtleToast]
+    [firebaseUser, activeCharacter, sanctuaryId, isInChurchZone, showSubtleToast]
   );
 
   // Audio control callbacks
   const handleToggleMusic = useCallback(() => {
     const engine = audioRef.current;
     if (!engine) return;
+    engine.unlock();
     if (musicPlaying) {
+      userMutedAudioRef.current = true;
       engine.stopMusic();
       setMusicPlaying(false);
     } else {
+      userMutedAudioRef.current = false;
+      engine.setVolume(volume);
       engine.setVocalLanguage(vocalLang);
       engine.setChordKey(activeChant.chordKey);
       engine.startMusic();
+      engine.playPrayerChime();
       setMusicPlaying(true);
     }
-  }, [musicPlaying, vocalLang, activeChant.chordKey]);
+  }, [musicPlaying, volume, vocalLang, activeChant.chordKey]);
 
   const handleToggleNature = useCallback(() => {
     const engine = audioRef.current;
     if (!engine) return;
+    engine.unlock();
     const next = !naturePlaying;
     engine.setNatureAtmosphere(next, sanctuaryId);
     setNaturePlaying(next);
@@ -1159,6 +1310,7 @@ export default function App() {
 
   const handleChangeVolume = useCallback((v: number) => {
     setVolume(v);
+    audioRef.current?.unlock();
     audioRef.current?.setVolume(v);
   }, []);
 
@@ -1215,7 +1367,7 @@ export default function App() {
   // =========================================================================
   if (siteMode === 'admin') {
     return (
-      <div className="relative min-h-screen w-full bg-[#0D0B0A] text-[#F5F0E6]">
+      <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0D0B0A] text-[#F5F0E6]">
         <AdminSite
           isAdmin={isAdmin}
           isAuthenticated={Boolean(firebaseUser)}
@@ -1300,6 +1452,7 @@ export default function App() {
         selfCharacter={activeCharacter}
         walkCommand={walkCommand}
         churchPosture={churchPosture}
+        churchPostureCommand={churchPostureCommand}
         hubGrottoPosture={hubGrottoPosture}
         hubPostureCommand={hubPostureCommand}
         cameraResetNonce={cameraResetNonce}
@@ -1309,24 +1462,22 @@ export default function App() {
         onInLaVangZoneChange={(inZone) => {
           setInLaVangZone(inZone);
           if (inZone) {
-            showSubtleToast('Chào mừng đến Thánh Địa La Vang · Bạn có thể quỳ, ngồi ghế đá hoặc thắp nến');
+            showSubtleToast('Chào mừng đến Đài Đức Mẹ · Bạn có thể quỳ, ngồi ghế đá trắng hoặc thắp nến');
           }
         }}
         onEnterPortal={handleEnterPortal}
-        onPostureChange={handleChangeChurchPosture}
+        onPostureChange={syncChurchPostureState}
         onHubGrottoPostureChange={(p, zone) => {
           setHubGrottoPosture(p);
           setHubBenchZone(zone ?? null);
           if (p === 'sit') {
-            audioRef.current?.playPrayerChime();
             showSubtleToast(
               zone === 'lavang'
-                ? 'Đang ngồi cầu nguyện trước Linh Đài Đức Mẹ La Vang'
+                ? 'Đang ngồi cầu nguyện trước Đài Đức Mẹ'
                 : 'Đang ngồi ghế đá nghỉ chân & ngắm cảnh bình an'
             );
           } else if (p === 'kneel') {
-            audioRef.current?.playPrayerChime();
-            showSubtleToast('Đang quỳ cầu nguyện trước Linh Đài Đức Mẹ La Vang');
+            showSubtleToast('Đang quỳ cầu nguyện trước Đài Đức Mẹ');
           }
         }}
       />
@@ -1561,6 +1712,7 @@ export default function App() {
             open={scheduleModalOpen}
             isAuthenticated={Boolean(firebaseUser)}
             schedules={schedules}
+            schedulesLoaded={schedulesLoaded}
             resolvedSanctuaries={resolvedSanctuaries}
             activeScheduleId={activeSampleSchedule?.id || activeScheduleId}
             attendees={visibleAttendees}

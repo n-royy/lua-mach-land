@@ -108,7 +108,7 @@ export function AuthScreen({
               </h1>
 
               <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#F5F0E6]/68">
-                Đăng nhập hoặc tạo nhân vật 3D để cùng cầu nguyện bình an, viếng Thánh Địa La Vang và giao lưu tại Khu Vui Chơi.
+                Đăng nhập hoặc tạo nhân vật 3D để cùng cầu nguyện bình an, viếng Đài Đức Mẹ và giao lưu tại Khu Vui Chơi.
               </p>
             </div>
 

@@ -101,7 +101,7 @@ export function UserHubOverlay({
 
   const showPrayerBar = inLaVangZone || hubGrottoPosture !== null;
   const isLaVangContext = inLaVangZone || hubBenchZone === 'lavang';
-  const seatZoneTitle = isLaVangContext ? 'Thánh Địa La Vang' : 'Ghế Đá Nghỉ Chân';
+  const seatZoneTitle = isLaVangContext ? 'Đài Đức Mẹ' : 'Ghế Đá Nghỉ Chân';
   const activePosture: ChurchPosture = hubGrottoPosture ?? 'stand';
   const timePhase = getVietnamTimePhase(now);
   const PhaseIcon =
@@ -115,174 +115,183 @@ export function UserHubOverlay({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-3 pt-[max(0.6rem,env(safe-area-inset-top))] pb-[max(0.6rem,env(safe-area-inset-bottom))] sm:p-5">
-      {/* Top Row: Left Brand + Compact Prayer Notification, Open Center Viewport, Right Controls */}
-      <div className="relative flex items-start justify-between gap-2 min-h-[44px]">
-        {/* Top-Left Stack: Lúa Mạch Land Brand + Compact Upcoming Prayer Notification below */}
-        <div className="flex flex-col items-start gap-1.5 min-w-0 max-w-[52vw] sm:max-w-[300px]">
-          {/* Brand Mark & Real-Time Courtyard Phase */}
-          <div className="pointer-events-auto inline-flex items-center gap-1.5 sm:gap-2.5 max-w-full rounded-2xl border border-[#F5F0E6]/14 bg-[#110E0D]/88 px-2.5 sm:px-3.5 py-1.5 sm:py-2 shadow-[0_10px_28px_rgba(0,0,0,0.52)]">
-            <span className="font-serif text-xs sm:text-base font-medium tracking-wide text-[#FDE68A] truncate">
-              Lúa Mạch Land
-            </span>
-            <span aria-hidden="true" className="h-3 sm:h-3.5 w-px bg-[#F5F0E6]/18 shrink-0" />
-            <span className="inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs text-[#F5F0E6]/82 tabular-nums whitespace-nowrap shrink-0">
-              <PhaseIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
-              <span className="hidden sm:inline">{timePhase.labelVi}</span>
-              <span className="hidden sm:inline text-[#F5F0E6]/50">·</span>
-              <span className="text-[#FDE68A]/90">{timePhase.clockText}</span>
-            </span>
+      {/* Top Area: Row 1 Clean Header (Brand Left + Organized Icons Right), Row 2 Standalone Prayer Notification Below Brand */}
+      <div className="flex flex-col items-start gap-2">
+        {/* Row 1: Header Bar — Project Name ALWAYS Clear Left + Compact Uniform Controls Right */}
+        <div className="w-full flex items-center justify-between gap-2">
+          {/* Left: Clear Brand Title + Subtle Real-Time Clock */}
+          <div className="pointer-events-auto flex items-center gap-2 min-w-0 rounded-2xl border border-[#F5F0E6]/14 bg-[#110E0D]/90 px-3 sm:px-3.5 py-2 shadow-[0_10px_28px_rgba(0,0,0,0.52)]">
+            <div className="min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-2">
+              <span className="font-serif text-[15px] sm:text-base font-medium tracking-wide text-[#FDE68A] leading-none whitespace-nowrap">
+                Lúa Mạch Land
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline h-3.5 w-px bg-[#F5F0E6]/18 shrink-0"
+              />
+              <span className="mt-1 sm:mt-0 inline-flex items-center gap-1 text-[10px] sm:text-xs text-[#F5F0E6]/78 tabular-nums leading-none whitespace-nowrap">
+                <PhaseIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
+                <span>{timePhase.labelVi}</span>
+                <span aria-hidden="true" className="text-[#F5F0E6]/45">
+                  ·
+                </span>
+                <span className="text-[#FDE68A]/90">{timePhase.clockText}</span>
+              </span>
+            </div>
           </div>
 
-          {/* Compact Upcoming Prayer Notification (directly beneath Lúa Mạch Land) */}
-          <button
-            type="button"
-            onClick={onOpenScheduleModal}
-            aria-label="Mở chi tiết lịch cầu nguyện sắp tới"
-            className={`group pointer-events-auto flex items-center gap-2 w-full max-w-[260px] sm:max-w-[290px] min-h-[42px] rounded-xl border px-2.5 sm:px-3 py-1.5 text-left bg-[#110E0D]/90 shadow-[0_8px_24px_rgba(0,0,0,0.52)] transition-colors active:scale-[0.98] cursor-pointer ${
-              hasOpenSchedule
-                ? 'border-emerald-400/45 hover:border-emerald-300/70'
-                : primarySchedule
-                  ? 'border-[#F59E0B]/38 hover:border-[#F59E0B]/65'
-                  : 'border-[#F5F0E6]/14 hover:border-[#F59E0B]/45'
-            }`}
-          >
-            <CalendarClock
-              className={`h-4 w-4 shrink-0 ${
-                hasOpenSchedule ? 'text-emerald-300' : 'text-[#F59E0B]'
+          {/* Right: Neatly Grouped Uniform Header Icon Controls */}
+          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* FPP / TPP Camera Perspective Switch */}
+            <button
+              type="button"
+              onClick={onToggleCameraPerspective}
+              aria-pressed={cameraPerspective === 'fpp'}
+              className={`inline-flex items-center justify-center gap-1 h-10 sm:h-9 rounded-xl border px-2.5 sm:px-3 text-xs font-semibold transition-colors active:scale-95 cursor-pointer whitespace-nowrap ${
+                cameraPerspective === 'fpp'
+                  ? 'border-[#F59E0B]/80 bg-[#F59E0B]/24 text-[#FDE68A] hover:bg-[#F59E0B]/32 shadow-[0_0_16px_rgba(245,158,11,0.24)]'
+                  : 'border-[#F5F0E6]/18 bg-[#120E0C]/92 text-[#F5F0E6]/90 hover:border-[#F59E0B]/48 hover:text-[#FDE68A]'
               }`}
-            />
-
-            <div className="min-w-0 flex-1">
-              {primarySchedule && primaryAvail ? (
-                <>
-                  <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] leading-tight tabular-nums">
-                    <span
-                      className={`font-semibold whitespace-nowrap ${
-                        hasOpenSchedule ? 'text-emerald-300' : 'text-[#F59E0B]'
-                      }`}
-                    >
-                      {hasOpenSchedule ? 'Đang mở giờ' : 'Cầu nguyện sắp tới'}
-                    </span>
-                    <span aria-hidden="true" className="text-[#F5F0E6]/35">
-                      ·
-                    </span>
-                    <span className="text-[#FDE68A]/90 truncate">
-                      {primaryAvail.countdownLabel ?? primaryAvail.dateTimeLabel}
-                    </span>
-                    {extraUpcomingCount > 0 && (
-                      <span className="hidden sm:inline rounded bg-[#F59E0B]/18 px-1 py-0.2 text-[10px] font-medium text-[#FDE68A] shrink-0">
-                        +{extraUpcomingCount}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-[11px] sm:text-xs font-medium text-[#F5F0E6] leading-tight truncate">
-                    {primarySchedule.title}
-                  </p>
-                </>
+              title={
+                cameraPerspective === 'fpp'
+                  ? 'Đang ở Góc nhìn thứ 1 (FPP) · Nhấn hoặc bấm phím V để đổi sang Góc nhìn thứ 3 (TPP)'
+                  : 'Đang ở Góc nhìn thứ 3 (TPP) · Nhấn hoặc bấm phím V để đổi sang Góc nhìn thứ 1 (FPP)'
+              }
+              aria-label={
+                cameraPerspective === 'fpp'
+                  ? 'Chuyển sang góc nhìn thứ 3 (TPP)'
+                  : 'Chuyển sang góc nhìn thứ 1 (FPP)'
+              }
+            >
+              {cameraPerspective === 'fpp' ? (
+                <Eye className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#FDE68A] shrink-0" />
               ) : (
-                <>
-                  <p className="text-[10px] sm:text-[11px] font-semibold text-[#F59E0B] leading-tight truncate">
-                    Cầu nguyện sắp tới
-                  </p>
-                  <p className="mt-0.5 text-[11px] sm:text-xs text-[#F5F0E6]/75 leading-tight truncate">
-                    Nhấn xem chi tiết lịch lễ
-                  </p>
-                </>
+                <User className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
               )}
-            </div>
+              <span className="text-[11px] sm:text-xs">{cameraPerspective === 'fpp' ? 'FPP' : 'TPP'}</span>
+              <kbd className="hidden lg:inline rounded border border-current/25 px-1 py-0.2 text-[10px] font-mono opacity-80">
+                V
+              </kbd>
+            </button>
 
-            <ChevronRight className="h-3.5 w-3.5 text-[#F5F0E6]/50 group-hover:text-[#FDE68A] shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </button>
-        </div>
-
-        {/* Top-Right Controls: FPP/TPP + Camera Recenter (Mobile) + Customization + Account (>=44px touch targets) */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* PUBG-Style FPP / TPP Camera Perspective Switch */}
-          <button
-            type="button"
-            onClick={onToggleCameraPerspective}
-            aria-pressed={cameraPerspective === 'fpp'}
-            className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] rounded-full border px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-colors active:scale-95 cursor-pointer whitespace-nowrap ${
-              cameraPerspective === 'fpp'
-                ? 'border-[#F59E0B]/80 bg-[#F59E0B]/24 text-[#FDE68A] hover:bg-[#F59E0B]/32 shadow-[0_0_18px_rgba(245,158,11,0.28)]'
-                : 'border-[#F5F0E6]/18 bg-[#120E0C]/90 text-[#F5F0E6]/90 hover:border-[#F59E0B]/48 hover:text-[#FDE68A]'
-            }`}
-            title={
-              cameraPerspective === 'fpp'
-                ? 'Đang ở Góc nhìn thứ 1 (FPP) · Nhấn hoặc bấm phím V để đổi sang Góc nhìn thứ 3 (TPP)'
-                : 'Đang ở Góc nhìn thứ 3 (TPP) · Nhấn hoặc bấm phím V để đổi sang Góc nhìn thứ 1 (FPP)'
-            }
-            aria-label={
-              cameraPerspective === 'fpp'
-                ? 'Chuyển sang góc nhìn thứ 3 (TPP)'
-                : 'Chuyển sang góc nhìn thứ 1 (FPP)'
-            }
-          >
-            {cameraPerspective === 'fpp' ? (
-              <Eye className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#FDE68A] shrink-0" />
-            ) : (
-              <User className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
+            {isTouchViewport && (
+              <button
+                type="button"
+                onClick={onResetCamera}
+                className="inline-flex items-center justify-center h-10 w-10 sm:h-9 sm:w-9 rounded-xl border border-[#F5F0E6]/16 bg-[#120E0C]/92 text-[#F5F0E6]/85 hover:border-[#F59E0B]/45 active:scale-95 transition-colors cursor-pointer"
+                title="Đặt lại góc nhìn"
+                aria-label="Đặt lại góc nhìn"
+              >
+                <RotateCcw className="h-4 w-4 text-[#FDE68A]" />
+              </button>
             )}
-            <span>{cameraPerspective === 'fpp' ? 'FPP' : 'TPP'}</span>
-            <kbd className="hidden lg:inline rounded border border-current/25 px-1 py-0.2 text-[10px] font-mono opacity-80">
-              V
-            </kbd>
-          </button>
 
-          {isTouchViewport && (
             <button
               type="button"
-              onClick={onResetCamera}
-              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-full border border-[#F5F0E6]/16 bg-[#120E0C]/90 text-[#F5F0E6]/85 hover:border-[#F59E0B]/45 active:scale-95 transition-colors cursor-pointer"
-              title="Đặt lại góc nhìn"
-              aria-label="Đặt lại góc nhìn"
+              onClick={onOpenCharacter}
+              className="inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3 rounded-xl border border-[#F59E0B]/45 bg-[#120E0C]/92 text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/20 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+              title="Tùy chỉnh nhân vật của bạn"
+              aria-label="Tùy chỉnh nhân vật"
             >
-              <RotateCcw className="h-4 w-4 text-[#FDE68A]" />
+              <SlidersHorizontal className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
+              <span className="hidden sm:inline">Tùy chỉnh</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={onOpenCharacter}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-[38px] rounded-full border border-[#F59E0B]/45 bg-[#120E0C]/90 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/20 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
-            title="Tùy chỉnh nhân vật của bạn"
-            aria-label="Tùy chỉnh nhân vật"
-          >
-            <SlidersHorizontal className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#F59E0B]" />
-            <span className="hidden sm:inline">Tùy chỉnh</span>
-          </button>
-
-          {userProfile ? (
-            <div className="flex items-center gap-1 sm:gap-2 min-h-[44px] sm:min-h-[38px] rounded-full border border-[#F5F0E6]/14 bg-[#120E0C]/90 px-2.5 sm:px-3 py-1 text-xs text-[#F5F0E6]/88">
+            {userProfile ? (
+              <div className="flex items-center gap-1 h-10 sm:h-9 rounded-xl border border-[#F5F0E6]/16 bg-[#120E0C]/92 px-1.5 sm:px-2.5 text-xs text-[#F5F0E6]/88">
+                <button
+                  type="button"
+                  onClick={onOpenCharacter}
+                  className="hidden sm:inline max-w-[104px] truncate hover:text-[#FDE68A] transition-colors cursor-pointer"
+                  title="Nhấn để tinh chỉnh nhân vật"
+                >
+                  {userCharacter?.characterName || userProfile.displayName}
+                </button>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  aria-label="Đăng xuất"
+                  title="Đăng xuất"
+                  className="inline-flex h-8 w-8 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-[#F5F0E6]/75 hover:bg-[#F5F0E6]/10 hover:text-[#F5F0E6] cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={onOpenCharacter}
-                className="max-w-[64px] sm:max-w-[104px] truncate hover:text-[#FDE68A] transition-colors cursor-pointer"
-                title="Nhấn để tinh chỉnh nhân vật"
+                onClick={onOpenAuth}
+                aria-label="Đăng nhập"
+                title="Đăng nhập tài khoản Google"
+                className="inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3 rounded-xl border border-[#F5F0E6]/18 bg-[#120E0C]/92 text-xs font-medium text-[#F5F0E6] hover:border-[#F59E0B]/45 hover:bg-[#F59E0B]/16 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
               >
-                {userCharacter?.characterName || userProfile.displayName}
+                <LogIn className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
+                <span className="hidden sm:inline">Đăng nhập</span>
               </button>
-              <button
-                type="button"
-                onClick={onSignOut}
-                aria-label="Đăng xuất"
-                title="Đăng xuất"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#F5F0E6]/65 hover:text-[#F5F0E6] cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] rounded-full border border-[#F5F0E6]/18 bg-[#120E0C]/90 px-3 py-1.5 text-xs font-medium text-[#F5F0E6] hover:border-[#F59E0B]/45 hover:bg-[#F59E0B]/16 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <LogIn className="h-3.5 w-3.5 text-[#F59E0B]" />
-              <span>Đăng nhập</span>
-            </button>
-          )}
+            )}
+          </div>
         </div>
+
+        {/* Row 2: Compact Upcoming Prayer Notification (Dedicated Row Below Brand — Never Squished on Mobile) */}
+        <button
+          type="button"
+          onClick={onOpenScheduleModal}
+          aria-label="Mở chi tiết lịch cầu nguyện sắp tới"
+          className={`group pointer-events-auto flex items-center gap-2.5 w-full max-w-[min(320px,calc(100vw-1.5rem))] sm:max-w-[310px] min-h-[46px] rounded-xl border px-3 py-2 text-left bg-[#110E0D]/92 shadow-[0_8px_24px_rgba(0,0,0,0.52)] transition-colors active:scale-[0.98] cursor-pointer ${
+            hasOpenSchedule
+              ? 'border-emerald-400/45 hover:border-emerald-300/70'
+              : primarySchedule
+                ? 'border-[#F59E0B]/38 hover:border-[#F59E0B]/65'
+                : 'border-[#F5F0E6]/14 hover:border-[#F59E0B]/45'
+          }`}
+        >
+          <CalendarClock
+            className={`h-4 w-4 shrink-0 ${
+              hasOpenSchedule ? 'text-emerald-300' : 'text-[#F59E0B]'
+            }`}
+          />
+
+          <div className="min-w-0 flex-1">
+            {primarySchedule && primaryAvail ? (
+              <>
+                <div className="flex items-center gap-1.5 text-[11px] leading-tight tabular-nums min-w-0">
+                  <span
+                    className={`font-semibold whitespace-nowrap shrink-0 ${
+                      hasOpenSchedule ? 'text-emerald-300' : 'text-[#F59E0B]'
+                    }`}
+                  >
+                    {hasOpenSchedule ? 'Đang mở giờ' : 'Cầu nguyện sắp tới'}
+                  </span>
+                  <span aria-hidden="true" className="text-[#F5F0E6]/35 shrink-0">
+                    ·
+                  </span>
+                  <span className="text-[#FDE68A]/90 truncate">
+                    {primaryAvail.countdownLabel ?? primaryAvail.dateTimeLabel}
+                  </span>
+                  {extraUpcomingCount > 0 && (
+                    <span className="rounded bg-[#F59E0B]/18 px-1 py-0.2 text-[10px] font-medium text-[#FDE68A] shrink-0">
+                      +{extraUpcomingCount}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs font-medium text-[#F5F0E6] leading-tight truncate">
+                  {primarySchedule.title}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-[11px] font-semibold text-[#F59E0B] leading-tight truncate">
+                  Lịch cầu nguyện cộng đoàn
+                </p>
+                <p className="mt-0.5 text-xs text-[#F5F0E6]/72 leading-tight truncate">
+                  Nhấn để xem các khung giờ lễ
+                </p>
+              </>
+            )}
+          </div>
+
+          <ChevronRight className="h-4 w-4 text-[#F5F0E6]/50 group-hover:text-[#FDE68A] shrink-0 transition-transform group-hover:translate-x-0.5" />
+        </button>
       </div>
 
       {/* Bottom Area: Ergonomic 2-Thumb Mobile Game Layout + Desktop Bar */}
@@ -348,7 +357,7 @@ export function UserHubOverlay({
 
               <div
                 role="group"
-                aria-label="Tư thế tại Thánh Địa La Vang"
+                aria-label="Tư thế tại Đài Đức Mẹ"
                 className="flex items-center gap-1 rounded-xl bg-[#0B0910]/85 p-0.5 border border-[#F5F0E6]/10"
               >
                 <button
@@ -420,7 +429,7 @@ export function UserHubOverlay({
             className="inline-flex items-center justify-center gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-sky-300/45 bg-sky-500/16 px-2 sm:px-3.5 py-2 text-xs font-medium text-sky-100 hover:bg-sky-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Landmark className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-sky-300 shrink-0" />
-            <span>La Vang</span>
+            <span>Đài Đức Mẹ</span>
           </button>
 
           <button

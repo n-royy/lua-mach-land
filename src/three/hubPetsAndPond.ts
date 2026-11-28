@@ -1765,20 +1765,20 @@ export function buildGardenStoneBenches(
   const clickableBenches: THREE.Mesh[] = [];
 
   const graniteMat = new THREE.MeshStandardMaterial({
-    color: 0xd5d1c9,
+    color: 0xf2e9dc,
     map: textures.stoneAlbedo,
-    roughness: 0.54,
-    metalness: 0.06,
+    roughness: 0.42,
+    metalness: 0.05,
   });
   const darkGraniteMat = new THREE.MeshStandardMaterial({
-    color: 0x6c6862,
-    roughness: 0.72,
-    metalness: 0.08,
+    color: 0xcfb7a4,
+    roughness: 0.54,
+    metalness: 0.06,
   });
   const sharedGeos = {
     slab: new THREE.BoxGeometry(2.15, 0.11, 0.52),
     back: new THREE.BoxGeometry(2.15, 0.36, 0.09),
-    leg: new THREE.BoxGeometry(0.18, 0.36, 0.44),
+    leg: new THREE.BoxGeometry(0.18, 0.42, 0.44),
     arm: new THREE.BoxGeometry(0.1, 0.22, 0.44),
     hit: new THREE.BoxGeometry(2.45, 1.2, 1.0),
   };
@@ -1813,11 +1813,11 @@ export function buildGardenStoneBenches(
     for (const localX of [-0.68, 0, 0.68]) {
       const seatIdx = startSeatIndex + seats.length;
       benchSeatIndices.push(seatIdx);
-      const sitWorld = new THREE.Vector3(localX, 0, -0.02).applyMatrix4(bGroup.matrixWorld);
+      const sitWorld = new THREE.Vector3(localX, 0, -0.08).applyMatrix4(bGroup.matrixWorld);
       sitWorld.y = 0;
-      const kneelWorld = new THREE.Vector3(localX, 0, -0.58).applyMatrix4(bGroup.matrixWorld);
+      const kneelWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
       kneelWorld.y = 0;
-      const standWorld = new THREE.Vector3(localX, 0, -0.44).applyMatrix4(bGroup.matrixWorld);
+      const standWorld = new THREE.Vector3(localX, 0, -0.46).applyMatrix4(bGroup.matrixWorld);
       standWorld.y = 0;
       seats.push({
         index: seatIdx,

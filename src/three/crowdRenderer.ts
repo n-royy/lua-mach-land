@@ -95,31 +95,44 @@ export function createInstancedCrowdRenderer(
 
   const seg = isMobile ? 8 : 12;
 
-  // Articulated humanoid instanced primitives
-  const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
+  // Soft sculpted stylized instanced primitives matching the redesigned mature hero rig
+  const shadowGeo = new THREE.PlaneGeometry(0.92, 0.92);
   shadowGeo.rotateX(-Math.PI / 2);
 
-  const torsoGeo = new THREE.CylinderGeometry(0.165, 0.145, 0.52, seg);
-  torsoGeo.scale(1.06, 1.0, 0.68);
+  const torsoPts = [
+    new THREE.Vector2(0.001, -0.2),
+    new THREE.Vector2(0.18, -0.19),
+    new THREE.Vector2(0.155, -0.02),
+    new THREE.Vector2(0.135, 0.13),
+    new THREE.Vector2(0.085, 0.2),
+    new THREE.Vector2(0.001, 0.21),
+  ];
+  const torsoGeo = new THREE.LatheGeometry(torsoPts, seg);
+  torsoGeo.scale(1.04, 1.0, 0.84);
 
-  const accentGeo = new THREE.TorusGeometry(0.11, 0.032, 6, seg);
+  const accentGeo = new THREE.TorusGeometry(0.1, 0.024, 6, seg);
   accentGeo.rotateX(Math.PI / 2);
 
-  const thighsGeo = new THREE.BoxGeometry(0.29, 0.14, 0.4);
-  const shinsGeo = new THREE.BoxGeometry(0.26, 0.44, 0.15);
-  const armsGeo = new THREE.CapsuleGeometry(0.055, 0.26, 4, 6);
+  const thighsGeo = new THREE.CapsuleGeometry(0.11, 0.14, 4, seg);
+  thighsGeo.rotateX(Math.PI / 2);
+  thighsGeo.scale(1.18, 0.62, 1.0);
+
+  const shinsGeo = new THREE.CapsuleGeometry(0.1, 0.2, 4, seg);
+  shinsGeo.scale(1.12, 1.0, 0.72);
+
+  const armsGeo = new THREE.CapsuleGeometry(0.052, 0.24, 4, 8);
   armsGeo.rotateZ(Math.PI / 2);
 
-  const headGeo = new THREE.SphereGeometry(0.118, seg, seg);
-  headGeo.scale(0.92, 1.06, 0.96);
+  const headGeo = new THREE.SphereGeometry(0.24, seg, seg);
+  headGeo.scale(1.04, 0.94, 0.96);
   const hairGeo = new THREE.SphereGeometry(
-    0.128,
+    0.256,
     seg,
     Math.max(6, seg - 2),
     0,
     Math.PI * 2,
     0,
-    Math.PI * 0.65
+    Math.PI * 0.7
   );
 
   const candleGeo = new THREE.CylinderGeometry(0.022, 0.026, 0.19, 6);
@@ -229,9 +242,9 @@ export function createInstancedCrowdRenderer(
   let lastAnimateTime = -1;
 
   const getHeadBaseY = (m: CrowdMemberState): number => {
-    if (m.posture === 'seated') return m.y + 1.24 * m.scale;
-    if (m.posture === 'kneeling') return m.y + 1.21 * m.scale;
-    return m.y + 1.56 * m.scale;
+    if (m.posture === 'seated') return m.y + 0.495 + 0.68 * m.scale;
+    if (m.posture === 'kneeling') return m.y + 0.91 * m.scale;
+    return m.y + 1.08 * m.scale;
   };
 
   const applyStaticAndInitialTransforms = () => {
@@ -261,92 +274,94 @@ export function createInstancedCrowdRenderer(
       _dummy.updateMatrix();
       shadowInst.setMatrixAt(i, _dummy.matrix);
 
-      // 2. Thighs & Shins tailored accurately to Seated / Kneeling / Standing
+      // 2. Thighs & Shins tailored accurately to Chibi Seated / Kneeling / Standing
       if (isSeated) {
-        // Thighs rest horizontally on pew bench cushion (y ~ 0.54), shins drop down to floor
-        _dummy.position.set(m.x + sinY * 0.16 * s, m.y + 0.54 * s, m.z + cosY * 0.16 * s);
+        // Thighs rest flush on pew cushion (top y = 0.495m), shins hang freely off front edge
+        const seatTop = m.y + 0.495;
+        _dummy.position.set(m.x + sinY * 0.14 * s, seatTop + 0.065 * s, m.z + cosY * 0.14 * s);
         _dummy.rotation.set(0, m.yaw, 0);
         _dummy.scale.set(s, s, s);
         _dummy.updateMatrix();
         thighsInst.setMatrixAt(i, _dummy.matrix);
 
-        _dummy.position.set(m.x + sinY * 0.32 * s, m.y + 0.25 * s, m.z + cosY * 0.32 * s);
+        _dummy.position.set(m.x + sinY * 0.24 * s, seatTop - 0.1 * s, m.z + cosY * 0.24 * s);
         _dummy.rotation.set(0, m.yaw, 0);
-        _dummy.scale.set(s, s, s);
+        _dummy.scale.set(s, 0.72 * s, s);
         _dummy.updateMatrix();
         shinsInst.setMatrixAt(i, _dummy.matrix);
       } else if (isKneeling) {
-        // Knees on pew kneeler cushion (y ~ 0.17), thighs vertical above kneeler, shins trailing back
-        _dummy.position.set(m.x + sinY * 0.02 * s, m.y + 0.42 * s, m.z + cosY * 0.02 * s);
+        // Knees rest flush on m.y (y = 0.195m on pew kneeler, y = 0 on ground), shins trailing back
+        _dummy.position.set(m.x + sinY * 0.02 * s, m.y + 0.16 * s, m.z + cosY * 0.02 * s);
         _dummy.rotation.set(0, m.yaw, 0);
-        _dummy.scale.set(s, 2.3 * s, 0.48 * s);
+        _dummy.scale.set(s, 1.25 * s, 0.56 * s);
         _dummy.updateMatrix();
         thighsInst.setMatrixAt(i, _dummy.matrix);
 
-        _dummy.position.set(m.x - sinY * 0.18 * s, m.y + 0.21 * s, m.z - cosY * 0.18 * s);
+        _dummy.position.set(m.x - sinY * 0.14 * s, m.y + 0.065 * s, m.z - cosY * 0.14 * s);
         _dummy.rotation.set(Math.PI / 2, m.yaw, 0);
-        _dummy.scale.set(s, 0.9 * s, 0.85 * s);
+        _dummy.scale.set(s, 0.72 * s, 0.78 * s);
         _dummy.updateMatrix();
         shinsInst.setMatrixAt(i, _dummy.matrix);
       } else {
-        // Standing upright
-        _dummy.position.set(m.x, m.y + 0.66 * s, m.z);
+        // Standing upright on floor (soles flush at m.y)
+        _dummy.position.set(m.x, m.y + 0.33 * s, m.z);
         _dummy.rotation.set(0, m.yaw, 0);
-        _dummy.scale.set(s, 2.9 * s, 0.48 * s);
+        _dummy.scale.set(s, 1.35 * s, 0.56 * s);
         _dummy.updateMatrix();
         thighsInst.setMatrixAt(i, _dummy.matrix);
 
-        _dummy.position.set(m.x, m.y + 0.23 * s, m.z);
+        _dummy.position.set(m.x, m.y + 0.14 * s, m.z);
         _dummy.rotation.set(0, m.yaw, 0);
-        _dummy.scale.set(s, 1.05 * s, s);
+        _dummy.scale.set(s, 0.78 * s, s);
         _dummy.updateMatrix();
         shinsInst.setMatrixAt(i, _dummy.matrix);
       }
 
       // 3. Upper Torso
       const torsoY = isSeated
-        ? m.y + 0.86 * s
+        ? m.y + 0.495 + 0.28 * s
         : isKneeling
-          ? m.y + 0.85 * s
-          : m.y + 1.18 * s;
-      const torsoTilt = isKneeling ? 0.12 : isSeated ? -0.04 : 0;
-      const torsoWidth = m.isFemale ? 0.88 * s : s;
-      _dummy.position.set(m.x, torsoY, m.z);
+          ? m.y + 0.45 * s
+          : m.y + 0.62 * s;
+      const torsoTilt = isKneeling ? 0.08 : isSeated ? -0.02 : 0;
+      const torsoWidth = m.isFemale ? 0.92 * s : s;
+      const torsoFwd = isSeated ? 0.04 * s : 0;
+      _dummy.position.set(m.x + sinY * torsoFwd, torsoY, m.z + cosY * torsoFwd);
       _dummy.rotation.set(torsoTilt, m.yaw, 0);
       _dummy.scale.set(torsoWidth, s, s);
       _dummy.updateMatrix();
       torsoInst.setMatrixAt(i, _dummy.matrix);
 
       // 4. Collar / Accent Scarf
-      const collarY = torsoY + 0.24 * s;
-      _dummy.position.set(m.x + sinY * 0.02 * s, collarY, m.z + cosY * 0.02 * s);
+      const collarY = torsoY + 0.19 * s;
+      _dummy.position.set(m.x + sinY * (torsoFwd + 0.02 * s), collarY, m.z + cosY * (torsoFwd + 0.02 * s));
       _dummy.rotation.set(torsoTilt, m.yaw, 0);
       _dummy.scale.set(s, s, s);
       _dummy.updateMatrix();
       accentInst.setMatrixAt(i, _dummy.matrix);
 
       // 5. Arms (folded in lap / clasped in prayer / holding candle)
-      const armDist = hasCandle ? 0.24 * s : isSeated ? 0.2 * s : 0.18 * s;
-      const armY = isSeated ? m.y + 0.72 * s : torsoY + 0.04 * s;
+      const armDist = hasCandle ? 0.22 * s : isSeated ? 0.19 * s : 0.16 * s;
+      const armY = isSeated ? m.y + 0.495 + 0.22 * s : torsoY + 0.02 * s;
       _dummy.position.set(m.x + sinY * armDist, armY, m.z + cosY * armDist);
       _dummy.rotation.set(0, m.yaw, 0);
       _dummy.scale.set(s, s, s);
       _dummy.updateMatrix();
       armsInst.setMatrixAt(i, _dummy.matrix);
 
-      // 6. Head & Hair
+      // 6. Head & Hair (chibi proportions)
       const headY = getHeadBaseY(m);
-      const headPitch = isKneeling ? 0.2 : isSeated ? -0.03 : 0.03;
-      const headForward = isKneeling ? 0.06 * s : 0.01 * s;
+      const headPitch = isKneeling ? 0.14 : isSeated ? -0.02 : 0.02;
+      const headForward = isKneeling ? 0.04 * s : isSeated ? 0.05 * s : 0.01 * s;
       _dummy.position.set(m.x + sinY * headForward, headY, m.z + cosY * headForward);
       _dummy.rotation.set(headPitch, m.yaw, 0);
-      _dummy.scale.set(s, s, s);
+      _dummy.scale.set(1.22 * s, 1.22 * s, 1.22 * s);
       _dummy.updateMatrix();
       headInst.setMatrixAt(i, _dummy.matrix);
 
       _dummy.position.set(
         m.x + sinY * (headForward - 0.015 * s),
-        headY + 0.024 * s,
+        headY + 0.028 * s,
         m.z + cosY * (headForward - 0.015 * s)
       );
       _dummy.updateMatrix();
