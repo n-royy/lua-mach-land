@@ -79,6 +79,7 @@ interface SceneCanvasProps {
     posture: ChurchPosture | null,
     zone?: 'lavang' | 'garden' | null
   ) => void;
+  onSceneReady?: () => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -183,6 +184,7 @@ export function SceneCanvas({
   onEnterPortal,
   onPostureChange,
   onHubGrottoPostureChange,
+  onSceneReady,
 }: SceneCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
@@ -203,6 +205,7 @@ export function SceneCanvas({
   const onEnterPortalRef = useRef(onEnterPortal);
   const onPostureChangeRef = useRef(onPostureChange);
   const onHubGrottoPostureChangeRef = useRef(onHubGrottoPostureChange);
+  const onSceneReadyRef = useRef(onSceneReady);
   const joystickRefHolder = useRef(joystickInputRef);
 
   const applyModeAndSceneFnRef = useRef<(() => void) | null>(null);
@@ -226,6 +229,7 @@ export function SceneCanvas({
     onEnterPortalRef.current = onEnterPortal;
     onPostureChangeRef.current = onPostureChange;
     onHubGrottoPostureChangeRef.current = onHubGrottoPostureChange;
+    onSceneReadyRef.current = onSceneReady;
     joystickRefHolder.current = joystickInputRef;
   }, [
     onNearbyPortalChange,
@@ -233,6 +237,7 @@ export function SceneCanvas({
     onEnterPortal,
     onPostureChange,
     onHubGrottoPostureChange,
+    onSceneReady,
     joystickInputRef,
   ]);
 
@@ -331,6 +336,7 @@ export function SceneCanvas({
       });
     } catch {
       setWebglError(true);
+      onSceneReadyRef.current?.();
       return;
     }
 
@@ -2072,6 +2078,15 @@ export function SceneCanvas({
 
       renderer.render(scene, camera);
 
+      if (!sceneReadyNotified) {
+        sceneReadyNotified = true;
+        requestAnimationFrame(() => {
+          if (!disposed) {
+            onSceneReadyRef.current?.();
+          }
+        });
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -2079,6 +2094,7 @@ export function SceneCanvas({
       }
     };
 
+    let sceneReadyNotified = false;
     tick();
 
     return () => {

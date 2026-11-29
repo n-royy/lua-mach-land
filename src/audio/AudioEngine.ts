@@ -7,7 +7,7 @@ import { getVietnamTimePhase, type VietnamTimePhase } from '../three/dayNightCyc
  *   * Buổi sáng (morning): Tiếng chim líu lo trong trẻo + làn gió sớm nhẹ
  *   * Buổi trưa (noon): Tiếng gió thổi thoáng đãng + lá cây xào xạt nắng trưa
  *   * Buổi chiều (afternoon): Tiếng gió êm ả, dịu nhẹ, trầm ấm
- *   * Buổi tối (night): Tiếng ve nhẹ nhàng, du dương giữa màn đêm yên bình
+ *   * Buổi tối (night): Gió đêm êm dịu + tiếng nước suối/hồ khẽ róc rách + chuông gió trầm ấm du dương
  * - Inside Church / Sanctuary Music (chỉ khi vô nhà thờ):
  *   1. Warm Cathedral Church Organ pad + algorithmic stereo reverb
  *   2. 4-part Formant Choir (SATB vowels) + optional sung lyric guide in Community Prayer
@@ -95,8 +95,9 @@ export class TaizeAudioEngine {
   private hubLeavesFilter: BiquadFilterNode | null = null;
   private hubLeavesGain: GainNode | null = null;
 
-  private hubCicadaSource: AudioBufferSourceNode | null = null;
-  private hubCicadaBus: GainNode | null = null;
+  // Layer 3: Nighttime ultra-soothing tranquil water murmur (nước hồ khẽ róc rách êm dịu)
+  private hubNightWaterSource: AudioBufferSourceNode | null = null;
+  private hubNightWaterBus: GainNode | null = null;
   private hubLfoOscs: OscillatorNode[] = [];
 
   private htmlUnlockAudio: HTMLAudioElement | null = null;
@@ -107,7 +108,7 @@ export class TaizeAudioEngine {
   private chordTimer: number | null = null;
   private chimeTimer: number | null = null;
   private birdTimer: number | null = null;
-  private cicadaTimer: number | null = null;
+  private nightChimeTimer: number | null = null;
   private phaseCheckTimer: number | null = null;
   private melodyTimers: number[] = [];
 
@@ -214,9 +215,9 @@ export class TaizeAudioEngine {
         this.playGardenBirdChirp();
         this.scheduleNextBirdChirp();
       }
-      if (this.hubTimePhase === 'night' && this.cicadaTimer === null) {
-        this.playEveningCicadaPhrase();
-        this.scheduleNextCicadaPhrase();
+      if (this.hubTimePhase === 'night' && this.nightChimeTimer === null) {
+        this.playEveningSereneChime();
+        this.scheduleNextNightChime();
       }
     }
 
@@ -241,6 +242,16 @@ export class TaizeAudioEngine {
     } else if (this.needsChordRefresh || this.pendingPrayerChime) {
       this.handleContextRunning();
     }
+  }
+
+  /** Returns true when Web Audio context is initialized and actively running (not autoplay-suspended). */
+  public isAudioUnlocked(): boolean {
+    return Boolean(this.ctx && !this.isContextBlocked());
+  }
+
+  /** Pre-builds procedural audio buffers & routing graph during the Game Loading Screen. */
+  public prewarm(): void {
+    this.init();
   }
 
   /**
@@ -492,67 +503,60 @@ export class TaizeAudioEngine {
     leavesFreqLfo.start();
     this.hubLeavesSource = hubLeavesSource;
 
-    // Layer 3: Tiếng ve buổi tối nhẹ nhàng (Soft continuous warm cicada tymbal chorus)
-    const cicadaBus = ctx.createGain();
-    cicadaBus.gain.setValueAtTime(0.0001, ctx.currentTime);
-    cicadaBus.connect(hubAmbienceBus);
-    this.hubCicadaBus = cicadaBus;
+    // Layer 3: Âm thanh đêm dịu êm (Tranquil koi-pond water murmur + soft velvety night air)
+    const nightWaterBus = ctx.createGain();
+    nightWaterBus.gain.setValueAtTime(0.0001, ctx.currentTime);
+    nightWaterBus.connect(hubAmbienceBus);
+    this.hubNightWaterBus = nightWaterBus;
 
-    const cicadaBp1 = ctx.createBiquadFilter();
-    cicadaBp1.type = 'bandpass';
-    cicadaBp1.frequency.setValueAtTime(3650, ctx.currentTime);
-    cicadaBp1.Q.setValueAtTime(9.5, ctx.currentTime);
+    const waterBp = ctx.createBiquadFilter();
+    waterBp.type = 'bandpass';
+    waterBp.frequency.setValueAtTime(520, ctx.currentTime);
+    waterBp.Q.setValueAtTime(1.15, ctx.currentTime);
 
-    const cicadaBp2 = ctx.createBiquadFilter();
-    cicadaBp2.type = 'bandpass';
-    cicadaBp2.frequency.setValueAtTime(4850, ctx.currentTime);
-    cicadaBp2.Q.setValueAtTime(11.0, ctx.currentTime);
+    const waterWarmLp = ctx.createBiquadFilter();
+    waterWarmLp.type = 'lowpass';
+    waterWarmLp.frequency.setValueAtTime(1050, ctx.currentTime);
 
-    const cicadaSoftLp = ctx.createBiquadFilter();
-    cicadaSoftLp.type = 'lowpass';
-    cicadaSoftLp.frequency.setValueAtTime(5600, ctx.currentTime);
+    const waterRippleGain = ctx.createGain();
+    waterRippleGain.gain.setValueAtTime(0.42, ctx.currentTime);
 
-    const cicadaShimmerGain = ctx.createGain();
-    cicadaShimmerGain.gain.setValueAtTime(0.28, ctx.currentTime);
+    // Slow gentle water ripple modulation (0.11 Hz & 0.19 Hz) — zero harsh high frequencies
+    const waterFreqLfo = ctx.createOscillator();
+    const waterFreqDepth = ctx.createGain();
+    waterFreqLfo.type = 'sine';
+    waterFreqLfo.frequency.setValueAtTime(0.11, ctx.currentTime);
+    waterFreqDepth.gain.setValueAtTime(140, ctx.currentTime);
+    waterFreqLfo.connect(waterFreqDepth);
+    waterFreqDepth.connect(waterBp.frequency);
 
-    // Organic biological 25 Hz tymbal shimmer + slow 0.14 Hz evening chorus swell
-    const cicadaTrillLfo = ctx.createOscillator();
-    const cicadaTrillDepth = ctx.createGain();
-    cicadaTrillLfo.type = 'sine';
-    cicadaTrillLfo.frequency.setValueAtTime(25.5, ctx.currentTime);
-    cicadaTrillDepth.gain.setValueAtTime(0.085, ctx.currentTime);
-    cicadaTrillLfo.connect(cicadaTrillDepth);
-    cicadaTrillDepth.connect(cicadaShimmerGain.gain);
+    const waterSwellLfo = ctx.createOscillator();
+    const waterSwellDepth = ctx.createGain();
+    waterSwellLfo.type = 'sine';
+    waterSwellLfo.frequency.setValueAtTime(0.08, ctx.currentTime);
+    waterSwellDepth.gain.setValueAtTime(0.12, ctx.currentTime);
+    waterSwellLfo.connect(waterSwellDepth);
+    waterSwellDepth.connect(waterRippleGain.gain);
 
-    const cicadaSwellLfo = ctx.createOscillator();
-    const cicadaSwellDepth = ctx.createGain();
-    cicadaSwellLfo.type = 'sine';
-    cicadaSwellLfo.frequency.setValueAtTime(0.14, ctx.currentTime);
-    cicadaSwellDepth.gain.setValueAtTime(0.10, ctx.currentTime);
-    cicadaSwellLfo.connect(cicadaSwellDepth);
-    cicadaSwellDepth.connect(cicadaShimmerGain.gain);
-
-    const hubCicadaSource = ctx.createBufferSource();
-    hubCicadaSource.buffer = leafBuffer;
-    hubCicadaSource.loop = true;
-    hubCicadaSource.connect(cicadaBp1);
-    hubCicadaSource.connect(cicadaBp2);
-    cicadaBp1.connect(cicadaSoftLp);
-    cicadaBp2.connect(cicadaSoftLp);
-    cicadaSoftLp.connect(cicadaShimmerGain);
-    cicadaShimmerGain.connect(cicadaBus);
-    hubCicadaSource.start();
-    cicadaTrillLfo.start();
-    cicadaSwellLfo.start();
-    this.hubCicadaSource = hubCicadaSource;
+    const hubNightWaterSource = ctx.createBufferSource();
+    hubNightWaterSource.buffer = sharedPinkBuffer;
+    hubNightWaterSource.loop = true;
+    hubNightWaterSource.connect(waterBp);
+    waterBp.connect(waterWarmLp);
+    waterWarmLp.connect(waterRippleGain);
+    waterRippleGain.connect(nightWaterBus);
+    hubNightWaterSource.start();
+    waterFreqLfo.start();
+    waterSwellLfo.start();
+    this.hubNightWaterSource = hubNightWaterSource;
 
     this.hubLfoOscs = [
       windFreqLfo,
       windAmpLfo,
       leavesSwellLfo,
       leavesFreqLfo,
-      cicadaTrillLfo,
-      cicadaSwellLfo,
+      waterFreqLfo,
+      waterSwellLfo,
     ];
     this.isInitialized = true;
     this.applyHubTimePhaseMix(0.15);
@@ -563,7 +567,7 @@ export class TaizeAudioEngine {
    * - morning: Tiếng chim líu lo trong trẻo
    * - noon: Tiếng gió thổi thoáng đãng + lá xào xạt
    * - afternoon: Tiếng gió êm ả dịu nhẹ
-   * - night: Tiếng ve nhẹ nhàng buổi tối
+   * - night: Gió đêm êm ả + nước hồ róc rách khẽ + chuông gió ấm áp du dương
    */
   public setHubTimePhase(phase: HubTimePhase): void {
     const changed = this.hubTimePhase !== phase;
@@ -583,20 +587,20 @@ export class TaizeAudioEngine {
 
     // Wind & foliage tuning per time of day
     const windTargetGain =
-      p === 'noon' ? 0.68 : p === 'afternoon' ? 0.36 : p === 'morning' ? 0.14 : 0.09;
+      p === 'noon' ? 0.68 : p === 'afternoon' ? 0.36 : p === 'morning' ? 0.14 : 0.22;
     const windTargetFreq =
-      p === 'noon' ? 540 : p === 'afternoon' ? 305 : p === 'morning' ? 380 : 240;
-    const windTargetQ = p === 'noon' ? 0.95 : p === 'afternoon' ? 1.35 : 1.15;
-    const windLfoRate = p === 'noon' ? 0.19 : p === 'afternoon' ? 0.075 : 0.11;
-    const windFreqMod = p === 'noon' ? 245 : p === 'afternoon' ? 95 : 110;
-    const windAmpMod = p === 'noon' ? 0.24 : p === 'afternoon' ? 0.10 : 0.05;
+      p === 'noon' ? 540 : p === 'afternoon' ? 305 : p === 'morning' ? 380 : 210;
+    const windTargetQ = p === 'noon' ? 0.95 : p === 'afternoon' ? 1.35 : p === 'night' ? 1.45 : 1.15;
+    const windLfoRate = p === 'noon' ? 0.19 : p === 'afternoon' ? 0.075 : p === 'night' ? 0.055 : 0.11;
+    const windFreqMod = p === 'noon' ? 245 : p === 'afternoon' ? 95 : p === 'night' ? 55 : 110;
+    const windAmpMod = p === 'noon' ? 0.24 : p === 'afternoon' ? 0.10 : p === 'night' ? 0.045 : 0.05;
 
     const leavesTargetGain =
-      p === 'noon' ? 0.34 : p === 'afternoon' ? 0.15 : p === 'morning' ? 0.09 : 0.03;
-    const leavesTargetFreq = p === 'noon' ? 2750 : p === 'afternoon' ? 1850 : 2200;
+      p === 'noon' ? 0.34 : p === 'afternoon' ? 0.15 : p === 'morning' ? 0.09 : 0.015;
+    const leavesTargetFreq = p === 'noon' ? 2750 : p === 'afternoon' ? 1850 : 1450;
 
-    // Gentle evening cicadas active ONLY at night
-    const cicadaTargetGain = p === 'night' ? 0.56 : 0.0001;
+    // Gentle tranquil koi-pond water murmur active ONLY at night
+    const nightWaterTargetGain = p === 'night' ? 0.48 : 0.0001;
 
     if (this.hubWindGain) {
       this.hubWindGain.gain.cancelScheduledValues(now);
@@ -625,18 +629,18 @@ export class TaizeAudioEngine {
     if (this.hubLeavesFilter) {
       this.hubLeavesFilter.frequency.setTargetAtTime(leavesTargetFreq, now, timeConstant);
     }
-    if (this.hubCicadaBus) {
-      this.hubCicadaBus.gain.cancelScheduledValues(now);
-      this.hubCicadaBus.gain.setTargetAtTime(cicadaTargetGain, now, timeConstant);
+    if (this.hubNightWaterBus) {
+      this.hubNightWaterBus.gain.cancelScheduledValues(now);
+      this.hubNightWaterBus.gain.setTargetAtTime(nightWaterTargetGain, now, timeConstant);
     }
   }
 
   private syncHubPhaseTimers(): void {
-    // Morning -> birds ON, cicadas OFF
+    // Morning -> birds ON, night chimes OFF
     if (this.hubTimePhase === 'morning') {
-      if (this.cicadaTimer !== null) {
-        clearTimeout(this.cicadaTimer);
-        this.cicadaTimer = null;
+      if (this.nightChimeTimer !== null) {
+        clearTimeout(this.nightChimeTimer);
+        this.nightChimeTimer = null;
       }
       if (this.birdTimer === null) {
         if (!this.isContextBlocked()) {
@@ -651,33 +655,33 @@ export class TaizeAudioEngine {
       return;
     }
 
-    // Night -> gentle evening cicadas ON, birds OFF
+    // Night -> serene distant warm wind-chime lullaby ON, birds OFF
     if (this.hubTimePhase === 'night') {
       if (this.birdTimer !== null) {
         clearTimeout(this.birdTimer);
         this.birdTimer = null;
       }
-      if (this.cicadaTimer === null) {
+      if (this.nightChimeTimer === null) {
         if (!this.isContextBlocked()) {
           window.setTimeout(() => {
             if (this.isHubAmbienceActive && this.hubTimePhase === 'night' && !this.isContextBlocked()) {
-              this.playEveningCicadaPhrase();
+              this.playEveningSereneChime();
             }
-          }, 420);
+          }, 550);
         }
-        this.scheduleNextCicadaPhrase();
+        this.scheduleNextNightChime();
       }
       return;
     }
 
-    // Noon & Afternoon -> pure wind / gentle serene breeze (no birds or cicadas)
+    // Noon & Afternoon -> pure wind / gentle serene breeze (no birds or night chimes)
     if (this.birdTimer !== null) {
       clearTimeout(this.birdTimer);
       this.birdTimer = null;
     }
-    if (this.cicadaTimer !== null) {
-      clearTimeout(this.cicadaTimer);
-      this.cicadaTimer = null;
+    if (this.nightChimeTimer !== null) {
+      clearTimeout(this.nightChimeTimer);
+      this.nightChimeTimer = null;
     }
   }
 
@@ -721,9 +725,9 @@ export class TaizeAudioEngine {
       clearTimeout(this.birdTimer);
       this.birdTimer = null;
     }
-    if (this.cicadaTimer !== null) {
-      clearTimeout(this.cicadaTimer);
-      this.cicadaTimer = null;
+    if (this.nightChimeTimer !== null) {
+      clearTimeout(this.nightChimeTimer);
+      this.nightChimeTimer = null;
     }
     if (this.phaseCheckTimer !== null) {
       clearInterval(this.phaseCheckTimer);
@@ -755,84 +759,88 @@ export class TaizeAudioEngine {
     }, delayMs);
   }
 
-  private scheduleNextCicadaPhrase(): void {
+  private scheduleNextNightChime(): void {
     if (!this.isHubAmbienceActive || this.hubTimePhase !== 'night') return;
-    if (this.cicadaTimer !== null) {
-      clearTimeout(this.cicadaTimer);
+    if (this.nightChimeTimer !== null) {
+      clearTimeout(this.nightChimeTimer);
     }
-    // Soft evening distant cicada swells every 2.4s to 4.8s
-    const delayMs = 2400 + Math.random() * 2400;
-    this.cicadaTimer = window.setTimeout(() => {
+    // Calm, peaceful nighttime lullaby wind-chimes spaced gently every 4.0s to 7.4s
+    const delayMs = 4000 + Math.random() * 3400;
+    this.nightChimeTimer = window.setTimeout(() => {
       if (!this.isHubAmbienceActive || this.hubTimePhase !== 'night') {
-        this.cicadaTimer = null;
+        this.nightChimeTimer = null;
         return;
       }
       if (!this.isContextBlocked()) {
-        this.playEveningCicadaPhrase();
+        this.playEveningSereneChime();
       }
-      this.scheduleNextCicadaPhrase();
+      this.scheduleNextNightChime();
     }, delayMs);
   }
 
   /**
-   * Gentle, soothing distant evening cicada phrase ("tiếng ve nhẹ nhàng") with stereo panning.
+   * Deeply soothing, warm nighttime garden lullaby harmonics (chuông gió trầm ấm du dương).
+   * Uses soft low-mid pentatonic sine tones routed through gentle stereo reverb — zero sharp or buzzing highs.
    */
-  private playEveningCicadaPhrase(): void {
+  private playEveningSereneChime(): void {
     if (!this.ctx || !this.hubAmbienceBus || this.isContextBlocked()) return;
     const ctx = this.ctx;
-    const now = ctx.currentTime + 0.03;
-    const dur = 1.65 + Math.random() * 1.4;
+    const now = ctx.currentTime + 0.04;
 
-    let dest: AudioNode = this.hubAmbienceBus;
-    if (typeof ctx.createStereoPanner === 'function') {
-      const panner = ctx.createStereoPanner();
-      panner.pan.setValueAtTime((Math.random() * 2 - 1) * 0.78, now);
-      panner.connect(this.hubAmbienceBus);
-      dest = panner;
+    // Warm, mellow pentatonic notes (C4, D4, E4, G4, A4, C5)
+    const warmScale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
+    const noteCount = Math.random() < 0.55 ? 2 : 1;
+
+    for (let i = 0; i < noteCount; i++) {
+      const startAt = now + i * (0.95 + Math.random() * 0.45);
+      const freq = warmScale[Math.floor(Math.random() * warmScale.length)];
+      const dur = 4.2 + Math.random() * 1.4;
+
+      let dest: AudioNode = this.hubAmbienceBus;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime((Math.random() * 2 - 1) * 0.55, startAt);
+        panner.connect(this.hubAmbienceBus);
+        if (this.reverbNode) {
+          panner.connect(this.reverbNode);
+        }
+        dest = panner;
+      } else if (this.reverbNode) {
+        dest = this.reverbNode;
+      }
+
+      // Warm velvety fundamental + whisper-soft octave shimmer
+      const oscFund = ctx.createOscillator();
+      oscFund.type = 'sine';
+      oscFund.frequency.setValueAtTime(freq, startAt);
+
+      const oscHarm = ctx.createOscillator();
+      oscHarm.type = 'sine';
+      oscHarm.frequency.setValueAtTime(freq * 2, startAt);
+      const harmGain = ctx.createGain();
+      harmGain.gain.setValueAtTime(0.16, startAt);
+
+      const warmLp = ctx.createBiquadFilter();
+      warmLp.type = 'lowpass';
+      warmLp.frequency.setValueAtTime(1150, startAt);
+
+      const env = ctx.createGain();
+      const peak = 0.052 + Math.random() * 0.018;
+      env.gain.setValueAtTime(0.0001, startAt);
+      env.gain.linearRampToValueAtTime(peak, startAt + 0.28);
+      env.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+
+      oscFund.connect(warmLp);
+      oscHarm.connect(harmGain);
+      harmGain.connect(warmLp);
+      warmLp.connect(env);
+      env.connect(dest);
+
+      oscFund.start(startAt);
+      oscHarm.start(startAt);
+      oscFund.stop(startAt + dur + 0.12);
+      oscHarm.stop(startAt + dur + 0.12);
     }
-
-    const baseFreq = 3750 + Math.random() * 580;
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    osc1.type = 'sine';
-    osc2.type = 'triangle';
-    osc1.frequency.setValueAtTime(baseFreq, now);
-    osc2.frequency.setValueAtTime(baseFreq * 1.012, now);
-
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(baseFreq, now);
-    bp.Q.setValueAtTime(6.0, now);
-
-    const tremoloGain = ctx.createGain();
-    tremoloGain.gain.setValueAtTime(0.65, now);
-    const tremoloLfo = ctx.createOscillator();
-    const tremoloDepth = ctx.createGain();
-    tremoloLfo.type = 'sine';
-    tremoloLfo.frequency.setValueAtTime(22 + Math.random() * 10, now);
-    tremoloDepth.gain.setValueAtTime(0.32, now);
-    tremoloLfo.connect(tremoloDepth);
-    tremoloDepth.connect(tremoloGain.gain);
-
-    const env = ctx.createGain();
-    const peak = 0.036 + Math.random() * 0.016;
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(peak, now + dur * 0.32);
-    env.gain.setValueAtTime(peak * 0.9, now + dur * 0.65);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    osc1.connect(bp);
-    osc2.connect(bp);
-    bp.connect(tremoloGain);
-    tremoloGain.connect(env);
-    env.connect(dest);
-
-    osc1.start(now);
-    osc2.start(now);
-    tremoloLfo.start(now);
-    osc1.stop(now + dur + 0.06);
-    osc2.stop(now + dur + 0.06);
-    tremoloLfo.stop(now + dur + 0.06);
   }
 
   /**
@@ -1423,8 +1431,8 @@ export class TaizeAudioEngine {
     this.hubWindSource = null;
     stopNode(this.hubLeavesSource);
     this.hubLeavesSource = null;
-    stopNode(this.hubCicadaSource);
-    this.hubCicadaSource = null;
+    stopNode(this.hubNightWaterSource);
+    this.hubNightWaterSource = null;
     this.hubLfoOscs.forEach((osc) => stopNode(osc));
     this.hubLfoOscs = [];
 

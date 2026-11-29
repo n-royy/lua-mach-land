@@ -17,6 +17,7 @@ import { BreathingTimer } from './components/BreathingTimer';
 import { CandleModal } from './components/CandleModal';
 import { ChantOverlay } from './components/ChantOverlay';
 import { CharacterCreatorModal } from './components/CharacterCreatorModal';
+import { GameLoadingScreen } from './components/GameLoadingScreen';
 import type { JoystickVector } from './components/MobileJoystick';
 import { RecreationLounge } from './components/RecreationLounge';
 import {
@@ -206,6 +207,10 @@ export default function App() {
 
   // Auth & User Profile state
   const [authReady, setAuthReady] = useState(false);
+  const [accountSyncing, setAccountSyncing] = useState(true);
+  const [accountSyncMessage, setAccountSyncMessage] = useState(
+    'Đang kiểm tra phiên đăng nhập của bạn...'
+  );
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [userCharacter, setUserCharacter] = useState<CharacterDoc | null>(null);
@@ -215,6 +220,14 @@ export default function App() {
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [entered, setEntered] = useState(false);
   const [forceAuthModal, setForceAuthModal] = useState(false);
+
+  // Full-screen Game Loading Screen state (loads 3D scene, UI, schedules & audio before play)
+  const [sceneReady, setSceneReady] = useState(false);
+  const [audioPrewarmed, setAudioPrewarmed] = useState(false);
+  const [scheduleGracePassed, setScheduleGracePassed] = useState(false);
+  const [loadingMinTimeElapsed, setLoadingMinTimeElapsed] = useState(false);
+  const [gameLoadingDismissed, setGameLoadingDismissed] = useState(false);
+  const [needsAudioTap, setNeedsAudioTap] = useState(false);
 
   // Character Studio state
   const [charModalOpen, setCharModalOpen] = useState(false);
@@ -422,12 +435,20 @@ export default function App() {
   }, [isInstrumentalOnlyZone]);
 
   // Strict zone soundscape separation:
-  // - Outside in Hub courtyard (ngoài sảnh): chirping birds + wind + rustling leaves ONLY (no church organ/chimes)
-  // - Inside Church / Community Sanctuary (trong nhà thờ): church music ONLY (no outdoor hub birds)
+  // - Outside in Hub courtyard (ngoài sảnh): time-of-day nature ambience ONLY (no church organ/chimes)
+  // - Inside Church / Community Sanctuary (trong nhà thờ): church music ONLY (no outdoor hub nature)
   // - Recreation Lounge / Admin: quiet background (poker SFX only)
+  // - Starts cleanly once the Game Loading Screen has completed & faded out
   useEffect(() => {
     const engine = audioRef.current;
-    if (!engine || !entered) return;
+    if (!engine || !entered || !gameLoadingDismissed) return;
+
+    if (userMutedAudioRef.current) {
+      engine.stopHubAmbience();
+      engine.stopMusic();
+      setMusicPlaying(false);
+      return;
+    }
 
     if (isInHubCourtyard) {
       engine.stopMusic();
@@ -440,16 +461,65 @@ export default function App() {
       engine.setVolume(Math.max(0.65, volume));
       engine.setVocalLanguage(vocalLang);
       engine.setChordKey(userZone === 'solo' ? 'f' : activeChant.chordKey);
-      if (!userMutedAudioRef.current) {
-        engine.startMusic();
-        setMusicPlaying(true);
-      }
+      engine.startMusic();
+      setMusicPlaying(true);
     } else {
       engine.stopHubAmbience();
       engine.stopMusic();
       setMusicPlaying(false);
     }
-  }, [entered, isInHubCourtyard, isInChurchZone, userZone, vocalLang, activeChant.chordKey, volume]);
+  }, [
+    entered,
+    gameLoadingDismissed,
+    isInHubCourtyard,
+    isInChurchZone,
+    userZone,
+    vocalLang,
+    activeChant.chordKey,
+    volume,
+  ]);
+
+  // Pre-warm audio engine & guarantee loading-screen milestones settle smoothly
+  useEffect(() => {
+    if (siteMode !== 'user' || !entered || gameLoadingDismissed) return;
+
+    const graceId = window.setTimeout(() => setScheduleGracePassed(true), 2200);
+    const minId = window.setTimeout(() => setLoadingMinTimeElapsed(true), 680);
+    const audioId = window.setTimeout(() => {
+      try {
+        audioRef.current?.prewarm();
+      } catch {
+        // ignore audio init restrictions until user tap
+      }
+      setAudioPrewarmed(true);
+    }, 180);
+
+    return () => {
+      clearTimeout(graceId);
+      clearTimeout(minId);
+      clearTimeout(audioId);
+    };
+  }, [siteMode, entered, gameLoadingDismissed]);
+
+  const loadingAccountDone = authReady && !accountSyncing && (schedulesLoaded || scheduleGracePassed);
+  const loadingAllReady =
+    loadingAccountDone && sceneReady && audioPrewarmed && loadingMinTimeElapsed;
+
+  useEffect(() => {
+    if (siteMode !== 'user' || !entered || gameLoadingDismissed || !loadingAllReady) return;
+
+    const unlocked = audioRef.current?.isAudioUnlocked() ?? false;
+    if (unlocked) {
+      setNeedsAudioTap(false);
+      const id = window.setTimeout(() => {
+        setGameLoadingDismissed(true);
+      }, 320);
+      return () => clearTimeout(id);
+    }
+
+    // Browser autoplay policy requires a single touch/click on mobile reload or auto-login
+    setNeedsAudioTap(true);
+  }, [siteMode, entered, gameLoadingDismissed, loadingAllReady]);
 
   const unlockAndStartAudio = useCallback(
     (selectedChantKey = activeChant.chordKey) => {
@@ -479,14 +549,14 @@ export default function App() {
   // If user entered via auto-restored session (e.g. mobile reload or redirect return),
   // seamlessly wake the active zone soundscape on their very first tap anywhere.
   useEffect(() => {
-    if (!entered) return;
+    if (!entered || !gameLoadingDismissed) return;
     const onFirstTap = () => {
       const engine = audioRef.current;
-      if (!engine) return;
+      if (!engine || userMutedAudioRef.current) return;
       engine.unlock();
       if (isInHubCourtyard) {
         engine.startHubAmbience();
-      } else if (isInChurchZone && !musicPlaying && !userMutedAudioRef.current) {
+      } else if (isInChurchZone && !musicPlaying) {
         unlockAndStartAudio();
       }
     };
@@ -498,7 +568,7 @@ export default function App() {
       window.removeEventListener('touchend', onFirstTap);
       window.removeEventListener('click', onFirstTap);
     };
-  }, [entered, isInHubCourtyard, isInChurchZone, musicPlaying, unlockAndStartAudio]);
+  }, [entered, gameLoadingDismissed, isInHubCourtyard, isInChurchZone, musicPlaying, unlockAndStartAudio]);
 
   // Complete Google Sign-In after mobile redirect (signInWithRedirect)
   useEffect(() => {
@@ -517,6 +587,8 @@ export default function App() {
         if (pendingAuth?.mode) pendingRegModeRef.current = pendingAuth.mode;
         if (pendingAuth?.preferredName) pendingRegNameRef.current = pendingAuth.preferredName;
         setAuthLoading(true);
+        setAccountSyncing(true);
+        setAccountSyncMessage('Đang hoàn tất đăng nhập Google trên thiết bị...');
       }
     } catch {
       // ignore storage restrictions
@@ -528,6 +600,8 @@ export default function App() {
         if (result?.user) {
           setAuthError(null);
           setUnauthorizedDomain(null);
+          setAccountSyncing(true);
+          setAccountSyncMessage('Đang đồng bộ hồ sơ & nhân vật 3D của bạn...');
         } else if (
           pendingAuth?.ts &&
           Date.now() - pendingAuth.ts < 60000 &&
@@ -574,14 +648,18 @@ export default function App() {
         setAttendingCharacters([]);
         setFirestoreIntentions([]);
         setPokerWallets([]);
+        setAccountSyncing(false);
         setAuthReady(true);
         return;
       }
 
+      setAccountSyncing(true);
+      setAccountSyncMessage('Đang đồng bộ hồ sơ & nhân vật 3D của bạn...');
       try {
         const profile = await ensureUserProfile(user, pendingRegNameRef.current || undefined);
         setUserProfile(profile);
 
+        setAccountSyncMessage('Đang tải dữ liệu nhân vật & phòng cầu nguyện...');
         const existingChar = await getUserCharacter(user.uid);
         if (existingChar) {
           setUserCharacter(existingChar);
@@ -603,6 +681,7 @@ export default function App() {
         setAuthError('Không thể tải hồ sơ người dùng. Vui lòng thử lại.');
       } finally {
         pendingRegNameRef.current = '';
+        setAccountSyncing(false);
         setAuthReady(true);
       }
     });
@@ -814,7 +893,9 @@ export default function App() {
         }
 
         await signInWithPopup(auth, googleProvider);
-        unlockAndStartAudio();
+        setAccountSyncing(true);
+        setAccountSyncMessage('Đang đồng bộ hồ sơ & nhân vật 3D của bạn...');
+        audioRef.current?.unlock();
         setAuthLoading(false);
       } catch (err: unknown) {
         const code =
@@ -866,16 +947,33 @@ export default function App() {
         setAuthLoading(false);
       }
     },
-    [inAppWebView, unlockAndStartAudio]
+    [inAppWebView]
   );
 
   const handleGuestContinue = useCallback(() => {
     setAuthError(null);
     setUnauthorizedDomain(null);
     setForceAuthModal(false);
+    userMutedAudioRef.current = false;
+    audioRef.current?.unlock();
     setEntered(true);
+  }, []);
+
+  const handleEnterGameWithSound = useCallback(() => {
+    userMutedAudioRef.current = false;
     unlockAndStartAudio();
+    setNeedsAudioTap(false);
+    setGameLoadingDismissed(true);
   }, [unlockAndStartAudio]);
+
+  const handleEnterGameMuted = useCallback(() => {
+    userMutedAudioRef.current = true;
+    audioRef.current?.stopHubAmbience();
+    audioRef.current?.stopMusic();
+    setMusicPlaying(false);
+    setNeedsAudioTap(false);
+    setGameLoadingDismissed(true);
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     if (firebaseUser && userCharacter) {
@@ -1393,6 +1491,8 @@ export default function App() {
         <AuthScreen
           visible={forceAuthModal}
           loading={authLoading}
+          syncing={accountSyncing}
+          syncMessage={accountSyncMessage}
           error={authError}
           unauthorizedDomain={unauthorizedDomain}
           firebaseProjectId={FIREBASE_PROJECT_ID}
@@ -1430,10 +1530,29 @@ export default function App() {
   // SITE 1: USER SITE (CROSSROADS HUB -> SOLO CHURCH / SCHEDULED PRAYER / RECREATION)
   // =========================================================================
   const showAuthScreen = !entered || forceAuthModal;
+  const showGameLoadingScreen = entered && !forceAuthModal && !gameLoadingDismissed;
   const isHub = userZone === 'hub';
   const isSoloChurch = userZone === 'solo';
   const isRecreation = userZone === 'recreation';
   const isCommunityPrayer = userZone === 'community';
+
+  let loadingProgress = 12;
+  if (loadingAccountDone) loadingProgress += 30;
+  else if (authReady) loadingProgress += 16;
+  if (sceneReady) loadingProgress += 38;
+  if (audioPrewarmed) loadingProgress += 15;
+  if (loadingAllReady) loadingProgress = 100;
+  loadingProgress = Math.min(100, loadingProgress);
+
+  const loadingStatusLabel = !loadingAccountDone
+    ? accountSyncMessage || 'Đang đồng bộ tài khoản...'
+    : !sceneReady
+      ? 'Đang dựng không gian 3D Nhà Thờ & Đài Đức Mẹ...'
+      : !audioPrewarmed
+        ? 'Đang khởi tạo hệ thống âm thanh...'
+        : loadingAllReady && needsAudioTap
+          ? 'Tất cả đã sẵn sàng · Chạm để mở âm thanh'
+          : 'Hoàn tất chuẩn bị không gian 3D...';
 
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#0D0B0A] text-[#F5F0E6] select-none">
@@ -1458,6 +1577,7 @@ export default function App() {
         cameraResetNonce={cameraResetNonce}
         cameraPerspective={cameraPerspective}
         joystickInputRef={joystickVectorRef}
+        onSceneReady={() => setSceneReady(true)}
         onNearbyPortalChange={setNearbyPortal}
         onInLaVangZoneChange={(inZone) => {
           setInLaVangZone(inZone);
@@ -1494,10 +1614,12 @@ export default function App() {
         />
       )}
 
-      {/* Sign In / Register Onboarding Screen */}
+      {/* Sign In / Register Onboarding Screen with Mobile Account-Sync Loading */}
       <AuthScreen
         visible={showAuthScreen}
         loading={authLoading}
+        syncing={!authReady || accountSyncing}
+        syncMessage={accountSyncMessage}
         error={authError}
         unauthorizedDomain={unauthorizedDomain}
         firebaseProjectId={FIREBASE_PROJECT_ID}
@@ -1506,6 +1628,20 @@ export default function App() {
         onGoogleRedirectAuth={(mode, name) => handleGoogleAuth(mode, name, 'redirect')}
         onCancelLoading={() => setAuthLoading(false)}
         onGuestContinue={handleGuestContinue}
+      />
+
+      {/* Full-Screen Game Loading Screen (ensures 3D world, UI & audio are fully loaded before entering) */}
+      <GameLoadingScreen
+        visible={showGameLoadingScreen}
+        progress={loadingProgress}
+        statusLabel={loadingStatusLabel}
+        accountDone={loadingAccountDone}
+        sceneDone={sceneReady}
+        audioDone={audioPrewarmed}
+        readyToEnter={loadingAllReady}
+        needsAudioTap={needsAudioTap}
+        onEnterWithSound={handleEnterGameWithSound}
+        onEnterMuted={handleEnterGameMuted}
       />
 
       {/* Active User Site Interface once entered (zero Admin UI anywhere) */}
