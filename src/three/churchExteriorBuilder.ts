@@ -866,10 +866,36 @@ export function buildReferenceChurchExterior(
   addBushCluster(-4.85, 1.55, 1.15);
   addBushCluster(3.65, -0.8, 0.92);
 
-  // Warm welcoming entrance porch beacon light
-  const beaconLight = new THREE.PointLight(0xffcf7a, 6.5, 24, 1.45);
-  beaconLight.position.set(0, 3.6, 4.4);
+  // Warm welcoming entrance porch beacon light + luminous night porch glow & ground pool
+  const beaconLight = new THREE.PointLight(0xffcf7a, 6.5, 28, 1.3);
+  beaconLight.position.set(0, 3.6, 4.6);
   group.add(beaconLight);
+
+  const porchHaloMat = new THREE.SpriteMaterial({
+    map: textures.glowSprite,
+    color: 0xffd27a,
+    transparent: true,
+    opacity: 0.25,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const porchHalo = new THREE.Sprite(porchHaloMat);
+  porchHalo.position.set(0, 2.55, 3.75);
+  porchHalo.scale.set(3.4, 3.4, 1);
+  group.add(porchHalo);
+
+  const porchPoolMat = new THREE.MeshBasicMaterial({
+    map: textures.glowSprite,
+    color: 0xffcc70,
+    transparent: true,
+    opacity: 0.12,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const porchPool = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), porchPoolMat);
+  porchPool.rotation.x = -Math.PI / 2;
+  porchPool.position.set(0, 0.04, 5.2);
+  group.add(porchPool);
 
   const crossHaloSprite = centralDome.getObjectByName('crossHaloSprite') as THREE.Sprite | undefined;
 
@@ -877,12 +903,16 @@ export function buildReferenceChurchExterior(
     group,
     beaconLight,
     setNightFactor: (nightFactor: number) => {
-      // Crisp slate-teal glass by day -> cozy warm golden stained-glass glow at dusk & night!
-      windowGlassMat.emissiveIntensity = 0.08 + nightFactor * 1.15;
-      crossStoneMat.emissiveIntensity = 0.06 + nightFactor * 0.85;
+      // Crisp slate-teal glass by day -> bright cozy warm golden stained-glass & porch glow at night!
+      windowGlassMat.emissiveIntensity = 0.08 + nightFactor * 1.65;
+      crossStoneMat.emissiveIntensity = 0.08 + nightFactor * 1.15;
+      porchHaloMat.opacity = 0.14 + nightFactor * 0.72;
+      const pScale = 2.6 + nightFactor * 2.2;
+      porchHalo.scale.set(pScale, pScale, 1);
+      porchPoolMat.opacity = 0.03 + nightFactor * 0.48;
       if (crossHaloSprite) {
         (crossHaloSprite.material as THREE.SpriteMaterial).opacity =
-          0.16 + nightFactor * 0.58;
+          0.18 + nightFactor * 0.68;
       }
     },
   };

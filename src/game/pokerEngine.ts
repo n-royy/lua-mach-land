@@ -95,8 +95,8 @@ export interface LegalActions {
 }
 
 export const ADMIN_STARTING_CHIPS = 10000;
-export const SMALL_BLIND = 50;
-export const BIG_BLIND = 100;
+export const SMALL_BLIND = 100;
+export const BIG_BLIND = 200;
 
 const SUITS: Suit[] = ['S', 'H', 'D', 'C'];
 const RANKS: Rank[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
@@ -377,13 +377,16 @@ export function createEmptySeat(seatIndex: number): PokerPlayer {
 }
 
 /** Create a clean 10-seat real-player table with ZERO simulated bots */
-export function createEmptyPokerTableState(): PokerGameState {
+export function createEmptyPokerTableState(
+  smallBlind = SMALL_BLIND,
+  bigBlind = BIG_BLIND
+): PokerGameState {
   const players: PokerPlayer[] = Array.from({ length: 10 }, (_, idx) => createEmptySeat(idx));
   return {
     phase: 'WAITING',
     handNumber: 0,
-    smallBlind: SMALL_BLIND,
-    bigBlind: BIG_BLIND,
+    smallBlind,
+    bigBlind,
     players,
     deck: [],
     communityCards: [],
@@ -394,12 +397,12 @@ export function createEmptyPokerTableState(): PokerGameState {
     bbIndex: -1,
     activeSeatIndex: -1,
     currentBet: 0,
-    minRaise: BIG_BLIND,
+    minRaise: bigBlind,
     autoRunout: false,
     wonByFold: false,
     winners: [],
     winningCardIds: [],
-    dealerMessage: 'Bàn Poker 10 ghế · Blinds 50/100 · Chạm ghế trống để ngồi vào bàn.',
+    dealerMessage: `Blinds ${formatChips(smallBlind)}/${formatChips(bigBlind)} · Chạm ghế trống để ngồi.`,
     actionLog: [],
   };
 }
@@ -446,13 +449,13 @@ export function seatRealPlayer(
     players,
     dealerMessage:
       handInProgress
-        ? `${cleanName} đã ngồi vào Ghế ${seatIndex + 1} (tham gia từ ván tiếp theo).`
+        ? `${cleanName} vào Ghế ${seatIndex + 1} (chờ ván sau).`
         : readyCount >= 2
-          ? `${cleanName} đã vào bàn (${readyCount}/10 người) · Đã đủ người để Dealer chia bài!`
-          : `${cleanName} đã ngồi vào Ghế ${seatIndex + 1} · Cần ít nhất 2 người chơi thật để chia bài.`,
+          ? `${cleanName} vào bàn (${readyCount}/10) · Sẵn sàng chia bài.`
+          : `${cleanName} vào Ghế ${seatIndex + 1} · Cần từ 2 người.`,
     actionLog: appendLog(
       state.actionLog,
-      `${cleanName} ngồi vào Ghế ${seatIndex + 1} (${formatChips(buyInChips)} chip)`
+      `${cleanName} ngồi Ghế ${seatIndex + 1} (${formatChips(buyInChips)})`
     ),
   };
 }
@@ -495,8 +498,8 @@ export function unseatRealPlayer(
       ...working,
       phase: nextPhase,
       players,
-      dealerMessage: `${leavingName} đã rời bàn (hoàn ${formatChips(refundedChips)} chip về ví).`,
-      actionLog: appendLog(working.actionLog, `${leavingName} rời khỏi Ghế ${seatIndex + 1}`),
+      dealerMessage: `${leavingName} rời bàn (+${formatChips(refundedChips)} về ví).`,
+      actionLog: appendLog(working.actionLog, `${leavingName} rời Ghế ${seatIndex + 1}`),
     },
   };
 }
@@ -517,8 +520,8 @@ export function topUpSeatedPlayer(
   return {
     ...state,
     players,
-    dealerMessage: `${seat.name} đã mang thêm ${formatChips(addChips)} chip lên bàn.`,
-    actionLog: appendLog(state.actionLog, `${seat.name} thêm ${formatChips(addChips)} chip từ ví`),
+    dealerMessage: `${seat.name} thêm +${formatChips(addChips)} chip.`,
+    actionLog: appendLog(state.actionLog, `${seat.name} +${formatChips(addChips)} chip`),
   };
 }
 
@@ -581,7 +584,13 @@ export function computePotSlices(players: PokerPlayer[]): PotSlice[] {
 }
 
 /** Start a brand new Texas Hold'em hand among occupied real players (min 2 players with chips > 0) */
-export function startNewHand(prevState: PokerGameState): PokerGameState {
+export function startNewHand(
+  prevState: PokerGameState,
+  blinds?: { smallBlind: number; bigBlind: number }
+): PokerGameState {
+  const sb = blinds?.smallBlind ?? prevState.smallBlind ?? SMALL_BLIND;
+  const bb = blinds?.bigBlind ?? prevState.bigBlind ?? BIG_BLIND;
+
   const players: PokerPlayer[] = prevState.players.map((p) => {
     const occupied = p.uid !== '';
     const canPlay = occupied && p.chips > 0;
@@ -605,13 +614,16 @@ export function startNewHand(prevState: PokerGameState): PokerGameState {
   if (activePlayers.length < 2) {
     return {
       ...prevState,
+      smallBlind: sb,
+      bigBlind: bb,
+      minRaise: bb,
       players,
       phase: 'WAITING',
       communityCards: [],
       pot: 0,
       potSlices: [],
       activeSeatIndex: -1,
-      dealerMessage: 'Cần ít nhất 2 người chơi thật có chip tại bàn để Dealer bắt đầu chia bài.',
+      dealerMessage: 'Cần từ 2 người có chip để chia bài.',
     };
   }
 
@@ -650,8 +662,8 @@ export function startNewHand(prevState: PokerGameState): PokerGameState {
     return posted;
   };
 
-  const sbPosted = postBlind(sbIndex, SMALL_BLIND, 'SB');
-  const bbPosted = postBlind(bbIndex, BIG_BLIND, 'BB');
+  const sbPosted = postBlind(sbIndex, sb, 'SB');
+  const bbPosted = postBlind(bbIndex, bb, 'BB');
   const pot = sbPosted + bbPosted;
   const currentBet = Math.max(sbPosted, bbPosted);
 
@@ -668,8 +680,8 @@ export function startNewHand(prevState: PokerGameState): PokerGameState {
   return {
     phase: 'PREFLOP',
     handNumber,
-    smallBlind: SMALL_BLIND,
-    bigBlind: BIG_BLIND,
+    smallBlind: sb,
+    bigBlind: bb,
     players,
     deck,
     communityCards: [],
@@ -680,14 +692,14 @@ export function startNewHand(prevState: PokerGameState): PokerGameState {
     bbIndex,
     activeSeatIndex: autoRunout ? -1 : firstActor,
     currentBet,
-    minRaise: BIG_BLIND,
+    minRaise: bb,
     autoRunout,
     wonByFold: false,
     winners: [],
     winningCardIds: [],
-    dealerMessage: `Ván #${handNumber} · Dealer đã chia 2 lá tẩy. ${sbName} đặt SB ${SMALL_BLIND}, ${bbName} đặt BB ${BIG_BLIND}.`,
+    dealerMessage: `Ván #${handNumber} · SB ${sbName} (${formatChips(sbPosted)}) · BB ${bbName} (${formatChips(bbPosted)})`,
     actionLog: [
-      `Ván #${handNumber}: Dealer (${dealerName}) · SB ${sbName} (${sbPosted}) · BB ${bbName} (${bbPosted})`,
+      `Ván #${handNumber}: D ${dealerName} · SB ${sbName} (${formatChips(sbPosted)}) · BB ${bbName} (${formatChips(bbPosted)})`,
     ],
   };
 }
@@ -771,10 +783,10 @@ function resolveShowdown(state: PokerGameState, wonByFold: boolean): PokerGameSt
       wonByFold: true,
       winners,
       winningCardIds: [],
-      dealerMessage: `${winnerName} thắng ${formatChips(state.pot)} chip — tất cả đối thủ đã bỏ bài!`,
+      dealerMessage: `${winnerName} thắng ${formatChips(state.pot)} chip (đối thủ bỏ bài).`,
       actionLog: appendLog(
         state.actionLog,
-        `🏆 ${winnerName} thắng ${formatChips(state.pot)} chip (đối thủ bỏ bài)`
+        `🏆 ${winnerName} +${formatChips(state.pot)} chip (đối thủ bỏ bài)`
       ),
     };
   }
@@ -905,9 +917,7 @@ export function advanceStreet(state: PokerGameState): PokerGameState {
     minRaise: state.bigBlind,
     activeSeatIndex: firstActor,
     autoRunout,
-    dealerMessage: autoRunout
-      ? `${dealMsg} · Các người chơi đã All-In, Dealer đang mở các lá bài tiếp theo...`
-      : dealMsg,
+    dealerMessage: autoRunout ? `${dealMsg} · All-In, mở bài...` : dealMsg,
     actionLog: appendLog(state.actionLog, dealMsg),
   };
 }

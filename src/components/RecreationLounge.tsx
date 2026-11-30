@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   CalendarClock,
   Clock,
+  Coins,
   Lock,
   Play,
   Spade,
 } from 'lucide-react';
+import { CURRENCY_SHORT_VI, formatCoins } from '../data/currency';
 import {
   SACRED_CENTERPIECES,
   SANCTUARIES,
@@ -26,11 +29,13 @@ import { PokerRoom } from './PokerRoom';
 
 interface RecreationLoungeProps {
   currentUserUid: string | null;
+  userCoins: number;
   schedules: PrayerScheduleDoc[];
   resolvedSanctuaries: SanctuaryConfig[];
   sanctuaryCenterpieces: Record<SanctuaryId, SacredCenterpieceId>;
   userCharacter: CharacterDoc | null;
   onOpenAuth: () => void;
+  onOpenTopUpStore: (tab?: 'packages' | 'exchange') => void;
   onEnterCommunityPrayer: (schedule?: PrayerScheduleDoc) => void;
   onReturnHub: () => void;
 }
@@ -50,56 +55,54 @@ const GAME_ROOMS: GameRoomMeta[] = [
   {
     id: 'room-1',
     roomNumber: 'Phòng 01',
-    titleVi: 'Poker Texas Hold’em (5 Phòng VIP)',
-    subtitleEn: '5 bàn trực tuyến · 5 Nữ Dealer quyến rũ khác nhau',
-    playersLabel: 'Tối đa 10 người / phòng',
-    descriptionVi:
-      'Gồm 5 phòng Poker riêng biệt (mỗi phòng tối đa 10 người chơi thật, không bot mô phỏng), mỗi phòng có một Nữ Dealer xinh đẹp riêng chia bài trực tiếp theo chuẩn Texas Hold’em.',
-    detailsLine: '5 Phòng · 10 ghế/phòng · Blinds 50/100 · 10.000 chip khởi điểm',
+    titleVi: 'Poker Texas Hold’em',
+    subtitleEn: '5 phòng · Thấp / Vừa / Cao',
+    playersLabel: '10 ghế / phòng',
+    descriptionVi: 'Chọn phòng theo mức blind từ 100/200 đến 2.500/5.000.',
+    detailsLine: 'Blinds 100/200 → 2.500/5.000',
     status: 'active',
   },
   {
     id: 'room-2',
     roomNumber: 'Phòng 02',
-    titleVi: 'Phòng Chơi 2 · Đang Phát Triển',
-    subtitleEn: 'Phòng chờ phát triển',
-    playersLabel: 'Sắp mở cửa',
-    descriptionVi:
-      'Phòng chơi riêng biệt thứ 2 hiện đang ở trạng thái Pending để phát triển trò chơi mới trong phiên bản tiếp theo.',
-    detailsLine: 'Trạng thái: Pending · Phát triển sau',
+    titleVi: 'Trò Chơi Mới 2',
+    subtitleEn: 'Sắp ra mắt',
+    playersLabel: 'Sắp mở',
+    descriptionVi: 'Đang phát triển.',
+    detailsLine: 'Pending',
     status: 'pending',
   },
   {
     id: 'room-3',
     roomNumber: 'Phòng 03',
-    titleVi: 'Phòng Chơi 3 · Đang Phát Triển',
-    subtitleEn: 'Phòng chờ phát triển',
-    playersLabel: 'Sắp mở cửa',
-    descriptionVi:
-      'Phòng chơi riêng biệt thứ 3 hiện đang ở trạng thái Pending để mở rộng khu vui chơi cho cộng đoàn.',
-    detailsLine: 'Trạng thái: Pending · Phát triển sau',
+    titleVi: 'Trò Chơi Mới 3',
+    subtitleEn: 'Sắp ra mắt',
+    playersLabel: 'Sắp mở',
+    descriptionVi: 'Đang phát triển.',
+    detailsLine: 'Pending',
     status: 'pending',
   },
   {
     id: 'room-4',
     roomNumber: 'Phòng 04',
-    titleVi: 'Phòng Chơi 4 · Đang Phát Triển',
-    subtitleEn: 'Phòng chờ phát triển',
-    playersLabel: 'Sắp mở cửa',
-    descriptionVi:
-      'Phòng chơi riêng biệt thứ 4 hiện đang ở trạng thái Pending và sẽ sớm được hoàn thiện sau.',
-    detailsLine: 'Trạng thái: Pending · Phát triển sau',
+    titleVi: 'Trò Chơi Mới 4',
+    subtitleEn: 'Sắp ra mắt',
+    playersLabel: 'Sắp mở',
+    descriptionVi: 'Đang phát triển.',
+    detailsLine: 'Pending',
     status: 'pending',
   },
 ];
 
 export function RecreationLounge({
   currentUserUid,
+  userCoins,
   schedules,
   resolvedSanctuaries,
   sanctuaryCenterpieces,
   userCharacter,
   onOpenAuth,
+  onOpenTopUpStore,
   onEnterCommunityPrayer,
   onReturnHub,
 }: RecreationLoungeProps) {
@@ -139,13 +142,36 @@ export function RecreationLounge({
               className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[#F5F0E6]/14 bg-[#14100E] px-3.5 py-2 text-xs font-medium text-[#F5F0E6]/88 hover:border-[#F5F0E6]/32 hover:text-[#F5F0E6] active:scale-95 transition-colors cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-              <span>Quay lại Ngã Rẽ 3D</span>
+              <span>Quay lại</span>
             </button>
 
-            <span className="text-xs tabular-nums text-[#F5F0E6]/55 inline-flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 text-[#F59E0B]" />
-              {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-            </span>
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={() => onOpenTopUpStore('packages')}
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/55 bg-[#1B130B] px-3 py-2 text-xs font-semibold text-[#FDE68A] hover:bg-[#F59E0B]/22 active:scale-95 transition-colors cursor-pointer tabular-nums"
+              >
+                <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span>
+                  {formatCoins(userCoins)} {CURRENCY_SHORT_VI}
+                </span>
+                <span className="hidden sm:inline text-[#F59E0B]">· Nạp Xu</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenTopUpStore('exchange')}
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/14 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/24 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-300" />
+                <span>Đổi Chip</span>
+              </button>
+
+              <span className="hidden sm:inline-flex text-xs tabular-nums text-[#F5F0E6]/55 items-center gap-1.5 pl-1">
+                <Clock className="h-3.5 w-3.5 text-[#F59E0B]" />
+                {now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            </div>
           </div>
 
           {/* 1. ONLY 4 Separate Game Rooms */}
@@ -230,42 +256,42 @@ export function RecreationLounge({
                                 aria-hidden="true"
                                 className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/85 to-transparent"
                               />
-                              <span className="absolute inset-x-1 bottom-1 text-[9px] font-semibold text-[#FDE68A] truncate text-center">
-                                {pr.roomCode.replace('Phòng ', 'P')}
-                              </span>
-                            </button>
-                          ))}
+                                <span className="absolute inset-x-1 bottom-1 text-[9px] font-semibold text-[#FDE68A] truncate text-center">
+                                  {pr.tierLabelVi}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
 
-                  <div className="mt-5 pt-4 border-t border-[#F5F0E6]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <span className="text-[11px] text-[#CBD5E1]/68">{room.detailsLine}</span>
+                    <div className="mt-5 pt-4 border-t border-[#F5F0E6]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <span className="text-[11px] text-[#CBD5E1]/68 tabular-nums">{room.detailsLine}</span>
 
-                    {isActive ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedPokerRoomId(null);
-                          setActiveRoom('poker');
-                        }}
-                        className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#041B12] hover:bg-[#34D399] transition-colors cursor-pointer whitespace-nowrap shadow-md"
-                      >
-                        <Play className="h-4 w-4 fill-current" />
-                        <span>Chọn 5 Phòng Poker</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled
-                        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.03] px-4 py-2 text-xs font-medium text-[#94A3B8] cursor-not-allowed whitespace-nowrap"
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        <span>Pending · Phát triển sau</span>
-                      </button>
-                    )}
-                  </div>
+                      {isActive ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPokerRoomId(null);
+                            setActiveRoom('poker');
+                          }}
+                          className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#041B12] hover:bg-[#34D399] transition-colors cursor-pointer whitespace-nowrap shadow-md"
+                        >
+                          <Play className="h-4 w-4 fill-current" />
+                          <span>Vào sảnh Poker</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.03] px-4 py-2 text-xs font-medium text-[#94A3B8] cursor-not-allowed whitespace-nowrap"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>Sắp mở</span>
+                        </button>
+                      )}
+                    </div>
                 </div>
               );
             })}
@@ -280,7 +306,7 @@ export function RecreationLounge({
 
             {!primarySchedule ? (
               <div className="rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E] p-6 text-sm text-[#F5F0E6]/60">
-                Hiện chưa có khung giờ cầu nguyện nào được đặt lịch.
+                Chưa có lịch cầu nguyện.
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4">
@@ -400,9 +426,11 @@ export function RecreationLounge({
         {activeRoom === 'poker' && (
           <PokerRoom
             currentUserUid={currentUserUid}
+            userCoins={userCoins}
             heroName={userCharacter?.characterName || 'Người chơi'}
             initialRoomId={selectedPokerRoomId}
             onOpenAuth={onOpenAuth}
+            onOpenTopUpStore={onOpenTopUpStore}
             onExitRoom={() => {
               setActiveRoom('lobby');
               setSelectedPokerRoomId(null);

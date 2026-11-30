@@ -17,8 +17,14 @@ import {
 import {
   buildLaVangShrine,
   LA_VANG_POS,
+  type BoxObstacle,
   type HubStoneSeat,
 } from './laVangShrine';
+import {
+  buildLuaMachZone,
+  LUA_MACH_POS,
+  type LuaMachNearbyArea,
+} from './luaMachZone';
 import type { ProceduralTexturePack } from './proceduralTextures';
 
 export interface HubCircleObstacle {
@@ -58,16 +64,26 @@ export interface CrossroadsHubInstance {
     floorY: number;
   };
   obstacles: HubCircleObstacle[];
+  boxObstacles: BoxObstacle[];
+  getGroundY: (x: number, z: number) => number;
   portals: HubPortalZone[];
   clickablePortals: THREE.Mesh[];
   grottoSeats: HubStoneSeat[];
   clickableGrottoBenches: THREE.Mesh[];
+  clickableLaVangCandles: THREE.Mesh[];
+  clickableLuaMachTargets: THREE.Mesh[];
   laVangWalkTarget: THREE.Vector3;
   laVangZone: {
     center: THREE.Vector3;
     radius: number;
     statueLookAt: THREE.Vector3;
   };
+  luaMachWalkTarget: THREE.Vector3;
+  luaMachZone: {
+    center: THREE.Vector3;
+    radius: number;
+  };
+  getLuaMachArea: (x: number, z: number) => LuaMachNearbyArea;
   update: (elapsed: number, delta: number, playerPos: THREE.Vector3) => void;
 }
 
@@ -494,11 +510,13 @@ export function buildCrossroadsHub(
     if (Math.hypot(gx + 11.6, gz + 7.2) < 9.2) continue;
     if (Math.hypot(gx - 11.6, gz + 7.2) < 7.2) continue;
     if (Math.hypot(gx - (LA_VANG_POS.x + 1.4), gz - (LA_VANG_POS.z + 1.2)) < 9.8) continue;
-    // Avoid curved stone roads roughly connecting (0,5.2) to (±11.4, -6.2) AND La Vang Promenade!
+    if (Math.hypot(gx - LUA_MACH_POS.x, gz - LUA_MACH_POS.z) < 11.2) continue;
+    // Avoid curved stone roads roughly connecting (0,5.2) to (±11.4, -6.2), La Vang Promenade & Khu Lúa Mạch Avenue!
     if (Math.abs(Math.abs(gx) - (5.2 - gz) * 0.88) < 2.45 && gz > -7.5 && gz < 6.5) continue;
     if (gx < -6.5 && gx > -20.5 && Math.abs(gz - (-0.4 + ((gx + 7.6) / -11.6) * 4.0)) < 2.35) {
       continue;
     }
+    if (gx > 0.5 && gx < 11.5 && gz > 9.5 && gz < 21.0) continue;
 
     gDummy.position.set(gx, 0, gz);
     gDummy.rotation.set((nextRand() - 0.5) * 0.25, nextRand() * Math.PI * 2, (nextRand() - 0.5) * 0.25);
@@ -574,6 +592,10 @@ export function buildCrossroadsHub(
   const laVangShrine = buildLaVangShrine(textures, maxAniso, isMobile);
   group.add(laVangShrine.group);
 
+  // Grand 3D Khu Lúa Mạch Pavilion across from the Church (Commemorative Trophy Gallery + Beer Voucher Counter)
+  const luaMachZone = buildLuaMachZone(textures, maxAniso, isMobile);
+  group.add(luaMachZone.group);
+
   // 4 Additional Scenic Granite Stone Benches overlooking the Koi Pond & Central Courtyard
   const gardenStoneBenches = buildGardenStoneBenches(
     textures,
@@ -592,6 +614,12 @@ export function buildCrossroadsHub(
   ];
 
   // Keep the central plaza fork 100% open & unobstructed (all destinations have clear elevated signboards)
+
+  // Dynamic night-responsive outdoor lamp glow halos & warm ground light pools
+  const courtyardLampHaloMats: THREE.SpriteMaterial[] = [];
+  const courtyardLampHaloSprites: THREE.Sprite[] = [];
+  const courtyardGroundPoolMats: THREE.MeshBasicMaterial[] = [];
+  const bollardPoolGeo = new THREE.PlaneGeometry(3.5, 3.5);
 
   // Helper to build a curved flagstone / timber stepping road with low unobstructed stone garden bollards
   const buildCurvedPath = (
@@ -619,7 +647,7 @@ export function buildCrossroadsHub(
 
     // Low, crisp architectural garden lantern bollards (0.95m tall) so buildings & pond are never blocked
     const lanternMat = new THREE.MeshBasicMaterial({
-      color: isWarmChapel ? 0xffd278 : 0x8ef2d8,
+      color: isWarmChapel ? 0xffd98a : 0xa5f8e3,
     });
     for (let i = 4; i < steps - 2; i += 5) {
       const t = i / steps;
@@ -649,7 +677,7 @@ export function buildCrossroadsHub(
         pole.castShadow = !isMobile;
         group.add(pole);
 
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), lanternMat);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), lanternMat);
         bulb.position.set(px, 0.98, pz);
         group.add(bulb);
 
@@ -657,19 +685,35 @@ export function buildCrossroadsHub(
         cap.position.set(px, 1.12, pz);
         group.add(cap);
 
-        const halo = new THREE.Sprite(
-          new THREE.SpriteMaterial({
-            map: textures.glowSprite,
-            color: isWarmChapel ? 0xf59e0b : 0x5eead4,
-            transparent: true,
-            opacity: 0.34,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          })
-        );
+        const hMat = new THREE.SpriteMaterial({
+          map: textures.glowSprite,
+          color: isWarmChapel ? 0xffc857 : 0x7ff5dc,
+          transparent: true,
+          opacity: 0.4,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const halo = new THREE.Sprite(hMat);
         halo.position.set(px, 0.98, pz);
-        halo.scale.set(0.95, 0.95, 1);
+        halo.scale.set(1.25, 1.25, 1);
         group.add(halo);
+        courtyardLampHaloMats.push(hMat);
+        courtyardLampHaloSprites.push(halo);
+
+        // Soft warm ground light pool cast onto the stone/timber pathway at night
+        const pMat = new THREE.MeshBasicMaterial({
+          map: textures.glowSprite,
+          color: isWarmChapel ? 0xffc45a : 0x7ef2d9,
+          transparent: true,
+          opacity: 0.15,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const pool = new THREE.Mesh(bollardPoolGeo, pMat);
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(px, 0.055, pz);
+        group.add(pool);
+        courtyardGroundPoolMats.push(pMat);
       }
     }
   };
@@ -691,6 +735,15 @@ export function buildCrossroadsHub(
     new THREE.Vector3(11.4, 0, -6.2),
   ]);
   buildCurvedPath(rightPathCurve, false);
+
+  // --- PATH 3 (SOUTHEAST ACROSS FROM CHURCH): GOLDEN PROMENADE TO KHU LÚA MẠCH ---
+  const luaMachPathCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(2.2, 0, 11.2),
+    new THREE.Vector3(4.5, 0, 13.8),
+    new THREE.Vector3(6.4, 0, 16.4),
+    new THREE.Vector3(7.4, 0, 18.2),
+  ]);
+  buildCurvedPath(luaMachPathCurve, true);
 
   // --- 4. DESTINATION 1 (LEFT): REDESIGNED 3-DOME STORYBOOK CHURCH EXTERIOR (NHÀ THỜ) ---
   const chapelPos = new THREE.Vector3(-11.6, 0, -7.2);
@@ -793,15 +846,32 @@ export function buildCrossroadsHub(
   recRoofUpper.position.y = 6.2;
   recGroup.add(recRoofUpper);
 
-  // Hanging glowing lanterns under pavilion eaves
+  // Hanging glowing lanterns under pavilion eaves (with dynamic night glow halos!)
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
+    const lx = Math.sin(a) * 3.85;
+    const lz = Math.cos(a) * 3.85;
     const lan = new THREE.Mesh(
       new THREE.SphereGeometry(0.17, 10, 10),
-      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfde68a : 0x5eead4 })
+      new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfde68a : 0x7ef7e4 })
     );
-    lan.position.set(Math.sin(a) * 3.85, 3.65, Math.cos(a) * 3.85);
+    lan.position.set(lx, 3.65, lz);
     recGroup.add(lan);
+
+    const hMat = new THREE.SpriteMaterial({
+      map: textures.glowSprite,
+      color: i % 2 === 0 ? 0xffd470 : 0x6ef2dc,
+      transparent: true,
+      opacity: 0.4,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const hSprite = new THREE.Sprite(hMat);
+    hSprite.position.set(lx, 3.65, lz);
+    hSprite.scale.set(1.5, 1.5, 1);
+    recGroup.add(hSprite);
+    courtyardLampHaloMats.push(hMat);
+    courtyardLampHaloSprites.push(hSprite);
   }
 
   // Cozy Christmas wreath + twinkling evergreen garlands draped around the Recreation Pavilion eaves
@@ -817,8 +887,8 @@ export function buildCrossroadsHub(
     recGroup.add(swag);
   }
 
-  const recLight = new THREE.PointLight(0x6ee7d8, 6.8, 18, 1.5);
-  recLight.position.set(0, 2.8, 3.2);
+  const recLight = new THREE.PointLight(0x7ef2df, 6.8, 25, 1.32);
+  recLight.position.set(0, 3.0, 3.4);
   recGroup.add(recLight);
   group.add(recGroup);
 
@@ -862,11 +932,13 @@ export function buildCrossroadsHub(
     const dist = 24 + Math.random() * 26;
     const tx = Math.cos(angle) * dist;
     const tz = Math.sin(angle) * dist - 2;
-    // Keep front camera corridor, pilgrimage promenade, extended basilica & Thánh Địa La Vang 100% clear
+    // Keep front camera corridor, pilgrimage promenade, extended basilica, Khu Lúa Mạch & Thánh Địa La Vang 100% clear
     if (tz > 12 && Math.abs(tx) < 11) continue;
     if (Math.hypot(tx - LA_VANG_POS.x, tz - LA_VANG_POS.z) < 13.5) continue;
+    if (Math.hypot(tx - LUA_MACH_POS.x, tz - LUA_MACH_POS.z) < 14.5) continue;
     if (Math.hypot(tx - -14.8, tz - -12.4) < 9.5) continue;
     if (tx < -9 && tx > -22 && tz > -2 && tz < 6.5) continue;
+    if (tx > -1 && tx < 16 && tz > 10 && tz < 25) continue;
     treeCoords.push({ x: tx, z: tz, s: 0.85 + Math.random() * 0.65 });
   }
   // Add scenic pines framing the back pond, far west behind La Vang, and right flank
@@ -1023,12 +1095,18 @@ export function buildCrossroadsHub(
   }
   group.add(solarKey);
 
-  let plazaLamp: THREE.PointLight | null = null;
-  if (!isMobile) {
-    plazaLamp = new THREE.PointLight(0xffb454, 4.2, 16, 1.5);
-    plazaLamp.position.set(0, 3.6, 5.8);
-    group.add(plazaLamp);
-  }
+  // Warm Courtyard Night Lights (active on both mobile & desktop so evening walkways glow warmly!)
+  const plazaLamp = new THREE.PointLight(0xffc266, 0.8 + dayNight.nightFactor * 11.2, 28, 1.28);
+  plazaLamp.position.set(0, 3.8, 6.4);
+  group.add(plazaLamp);
+
+  const leftPathLamp = new THREE.PointLight(0xffc970, 0.3 + dayNight.nightFactor * 9.0, 22, 1.32);
+  leftPathLamp.position.set(-6.4, 2.9, 0.6);
+  group.add(leftPathLamp);
+
+  const rightPathLamp = new THREE.PointLight(0xffcf82, 0.3 + dayNight.nightFactor * 9.0, 22, 1.32);
+  rightPathLamp.position.set(6.4, 2.9, 0.6);
+  group.add(rightPathLamp);
 
   const portals: HubPortalZone[] = [
     {
@@ -1057,7 +1135,7 @@ export function buildCrossroadsHub(
     },
   ];
 
-  // Strict solid collision barriers — strictly outside all roads and direct walk corridors
+  // Strict solid circle barriers — pond, campfire, pavilion inner lounge core, Christmas props, shrine lamp posts
   const obstacles: HubCircleObstacle[] = [
     {
       x: HUB_POND_CONFIG.centerX,
@@ -1065,6 +1143,7 @@ export function buildCrossroadsHub(
       radius: HUB_POND_CONFIG.collisionRadius,
       isPond: true,
     },
+    { x: recPos.x, z: recPos.z, radius: 2.65 }, // Recreation Pavilion inner glass lounge core (outer veranda deck walkable!)
     { x: 8.8, z: 6.2, radius: 1.05 }, // Stone campfire pit
     { x: -9.2, z: 11.4, radius: 1.45 }, // Illuminated Snowman Family (clear of La Vang corridor!)
     { x: 9.6, z: 11.2, radius: 1.85 }, // Illuminated Reindeer & Gift Sleigh
@@ -1072,8 +1151,67 @@ export function buildCrossroadsHub(
     { x: 12.2, z: 11.8, radius: 1.35 }, // Right outer front Christmas tree
     { x: -6.2, z: -12.8, radius: 1.8 }, // Left grand rear Christmas tree
     { x: 6.2, z: -12.8, radius: 1.8 }, // Right grand rear Christmas tree
-    ...laVangShrine.obstacles, // Linh Đài Dais, Historic Bell Tower, Ancient Banyan Trunk
+    ...laVangShrine.obstacles,
+    ...luaMachZone.obstacles,
   ];
+
+  // Solid oriented-box (OBB) obstacles: all stone/wood benches, Đài Đức Mẹ walls/planters, Khu Lúa Mạch, and Church exterior walls
+  // (Leaving the 4 curved Church entry steps, 4 Đài Đức Mẹ marble steps & 3 Khu Lúa Mạch steps cleanly climbable!)
+  chapelGroup.updateMatrixWorld(true);
+  const addChapelBox = (lx: number, lz: number, halfW: number, halfD: number): BoxObstacle => {
+    const wp = new THREE.Vector3(lx, 0, lz).applyMatrix4(chapelGroup.matrixWorld);
+    return { x: wp.x, z: wp.z, halfW, halfD, yaw: 0.56 };
+  };
+  const boxObstacles: BoxObstacle[] = [
+    ...laVangShrine.boxObstacles,
+    ...luaMachZone.boxObstacles,
+    ...gardenStoneBenches.boxObstacles,
+    ...(chillGarden.boxObstacles ?? []),
+    // Church exterior main nave, protruding porch body behind steps, and left bell tower
+    addChapelBox(0, -1.6, 3.05, 3.85),
+    addChapelBox(0, 2.75, 1.72, 0.52),
+    addChapelBox(-3.35, 0.45, 1.2, 1.2),
+  ];
+
+  // Exact ground height across all outdoor steps, stone plazas, viewing deck & pavilion veranda
+  const chapelCos = Math.cos(0.56);
+  const chapelSin = Math.sin(0.56);
+  const getGroundY = (x: number, z: number): number => {
+    let h = Math.max(laVangShrine.getGroundY(x, z), luaMachZone.getGroundY(x, z));
+
+    // Central compass stone plaza (y = 0.12m, R = 4.85m centered at (0, 7.6))
+    if (Math.hypot(x, z - 7.6) <= 4.85 && 0.12 > h) {
+      h = 0.12;
+    }
+
+    // Koi Pond front wooden lakeside viewing deck (top at y = 0.19m)
+    const pondLocalZ = z - HUB_POND_CONFIG.centerZ;
+    if (Math.abs(x - HUB_POND_CONFIG.centerX) <= 1.72 && pondLocalZ >= 4.4 && pondLocalZ <= 5.65) {
+      if (0.19 > h) h = 0.19;
+    }
+
+    // Recreation Pavilion raised wooden veranda deck (top at y = 0.26m, R = 4.35m)
+    if (Math.hypot(x - recPos.x, z - recPos.z) <= 4.35 && 0.26 > h) {
+      h = 0.26;
+    }
+
+    // Church exterior 4 curved semicircular entry steps (porch at local z = 2.3, steps centered at z = 3.22)
+    const cdx = x - chapelPos.x;
+    const cdz = z - chapelPos.z;
+    const clx = cdx * chapelCos - cdz * chapelSin;
+    const clz = cdx * chapelSin + cdz * chapelCos;
+    if (clz >= 3.15 && clz <= 5.85 && Math.abs(clx) <= 2.65) {
+      const sr = Math.hypot(clx, clz - 3.22);
+      let stepY = 0;
+      if (sr <= 1.68) stepY = 0.52;
+      else if (sr <= 1.94) stepY = 0.39;
+      else if (sr <= 2.22) stepY = 0.26;
+      else if (sr <= 2.52) stepY = 0.13;
+      if (stepY > h) h = stepY;
+    }
+
+    return h;
+  };
 
   const fog = new THREE.FogExp2(dayNight.fogColor.getHex(), dayNight.fogDensity);
   const backgroundColor = dayNight.bgColor.clone();
@@ -1086,26 +1224,36 @@ export function buildCrossroadsHub(
     exposure: dayNight.exposure,
     environmentIntensity: dayNight.environmentIntensity,
     nightFactor: dayNight.nightFactor,
-    spawnPosition: new THREE.Vector3(0, 0, 8.6),
+    spawnPosition: new THREE.Vector3(0, 0.12, 8.6),
     spawnYaw: Math.PI, // Facing forward (-Z) toward the Koi Pond with Saint Joseph & diverging paths
     walkBounds: {
       minX: -34.5,
-      maxX: 16.5,
+      maxX: 23.5,
       minZ: -12.5,
-      maxZ: 14.5,
+      maxZ: 32.5,
       floorY: 0,
     },
     obstacles,
+    boxObstacles,
+    getGroundY,
     portals,
     clickablePortals: [chapelHitProxy, recHitProxy],
     grottoSeats: allHubStoneSeats,
     clickableGrottoBenches: allClickableBenches,
+    clickableLaVangCandles: laVangShrine.clickableCandles,
+    clickableLuaMachTargets: luaMachZone.clickableTargets,
     laVangWalkTarget: laVangShrine.walkTarget,
     laVangZone: {
       center: laVangShrine.plazaCenter,
       radius: laVangShrine.zoneRadius,
       statueLookAt: laVangShrine.statueLookAt,
     },
+    luaMachWalkTarget: luaMachZone.walkTarget,
+    luaMachZone: {
+      center: luaMachZone.plazaCenter,
+      radius: luaMachZone.zoneRadius,
+    },
+    getLuaMachArea: luaMachZone.getNearbyArea,
     update: (elapsed: number, delta: number, playerPos: THREE.Vector3) => {
       // Refresh real local clock atmosphere once every 2 seconds (smooth, zero overhead)
       if (elapsed - lastClockSyncSec >= 2.0 || lastClockSyncSec < 0) {
@@ -1158,10 +1306,22 @@ export function buildCrossroadsHub(
         hubInstance.environmentIntensity = dayNight.environmentIntensity;
         hubInstance.nightFactor = dayNight.nightFactor;
 
-        if (plazaLamp) {
-          plazaLamp.intensity = 0.6 + dayNight.nightFactor * 4.2;
-        }
+        plazaLamp.intensity = 0.6 + dayNight.nightFactor * 11.5;
+        leftPathLamp.intensity = 0.25 + dayNight.nightFactor * 9.2;
+        rightPathLamp.intensity = 0.25 + dayNight.nightFactor * 9.2;
         chapelExterior.setNightFactor(dayNight.nightFactor);
+
+        // Brighten all courtyard pathway bollards, pavilion eaves lanterns & ground light pools at night
+        const lampHaloOp = 0.16 + dayNight.nightFactor * 0.78;
+        const lampHaloSc = 0.95 + dayNight.nightFactor * 1.05;
+        for (let i = 0; i < courtyardLampHaloMats.length; i++) {
+          courtyardLampHaloMats[i].opacity = lampHaloOp;
+          courtyardLampHaloSprites[i].scale.set(lampHaloSc, lampHaloSc, 1);
+        }
+        const poolOp = 0.03 + dayNight.nightFactor * 0.48;
+        for (let i = 0; i < courtyardGroundPoolMats.length; i++) {
+          courtyardGroundPoolMats[i].opacity = poolOp;
+        }
       }
 
       const nf = dayNight.nightFactor;
@@ -1172,8 +1332,9 @@ export function buildCrossroadsHub(
       hubChristmas.update(elapsed, nf);
       koiPond.update(elapsed, delta, nf);
       courtyardPets.update(elapsed, delta);
-      chillGarden.update(elapsed, delta);
-      laVangShrine.update(elapsed);
+      chillGarden.update(elapsed, delta, nf);
+      laVangShrine.update(elapsed, nf);
+      luaMachZone.update(elapsed, nf);
 
       portals.forEach((p, idx) => {
         const dist = Math.hypot(playerPos.x - p.position.x, playerPos.z - p.position.z);
@@ -1182,7 +1343,7 @@ export function buildCrossroadsHub(
         p.ringMat.opacity = 0.42 + pulse * 0.22 + nearBoost * 0.34;
         const sc = 1.0 + pulse * 0.06 + nearBoost * 0.14;
         p.ringMesh.scale.setScalar(sc);
-        p.beaconLight.intensity = (1.8 + nf * 5.2) + pulse * 0.75 + nearBoost * 1.8;
+        p.beaconLight.intensity = (2.4 + nf * 10.6) + pulse * 0.85 + nearBoost * 2.2;
       });
     },
   };

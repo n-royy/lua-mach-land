@@ -17,6 +17,14 @@ export interface PewSeatSlot {
   cameraTarget: THREE.Vector3;
 }
 
+export interface SoloChurchBoxObstacle {
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+  yaw: number;
+}
+
 export interface SoloChurchInstance {
   group: THREE.Group;
   fog: THREE.FogExp2;
@@ -27,6 +35,7 @@ export interface SoloChurchInstance {
   seats: PewSeatSlot[];
   defaultSeatIndex: number;
   clickableSeats: THREE.Object3D[];
+  obstacles: SoloChurchBoxObstacle[];
   candleSlots: THREE.Vector3[];
   walkBounds: {
     minX: number;
@@ -1274,11 +1283,20 @@ export function buildSoloChurch(
   });
 
   let defaultSeatIndex = 0;
+  const obstacles: SoloChurchBoxObstacle[] = [];
 
   const buildPew = (centerX: number, z: number, side: 'left' | 'right', rowIndex: number) => {
     const pewW = 4.8;
     const pew = new THREE.Group();
     pew.position.set(centerX, 0, z);
+    // Solid collision box snugly matching the wooden seat + backrest (leaves center & between-row aisles clear!)
+    obstacles.push({
+      x: centerX,
+      z: z + 0.08,
+      halfW: pewW * 0.5,
+      halfD: 0.28,
+      yaw: 0,
+    });
 
     // Seat bench plank (top surface at y = 0.48m — exact match for seated character hips!)
     const seatPlank = new THREE.Mesh(new THREE.BoxGeometry(pewW, 0.08, 0.54), pewWoodMat);
@@ -1350,7 +1368,8 @@ export function buildSoloChurch(
       const seatIndex = seats.length;
       const sitPosition = new THREE.Vector3(seatX, 0, z - 0.09);
       const kneelPosition = new THREE.Vector3(seatX, 0.195, z - 0.66);
-      const standPosition = new THREE.Vector3(seatX, 0, z - 0.39);
+      // Positioned cleanly ahead of the pew box collider so standing/approaching never clips into the pew
+      const standPosition = new THREE.Vector3(seatX, 0, z - 0.52);
 
       // Wide-angle 360° interior panorama framing along the elongated grand cathedral nave
       const camPos = new THREE.Vector3(0, 3.55, Math.min(18.5, z + 7.6));
@@ -1620,6 +1639,7 @@ export function buildSoloChurch(
     seats,
     defaultSeatIndex,
     clickableSeats,
+    obstacles,
     candleSlots,
     walkBounds: {
       minX: -7.1,

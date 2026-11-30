@@ -12,11 +12,15 @@ import { TaizeAudioEngine, type VocalLanguageMode } from './audio/AudioEngine';
 import { pokerSfx } from './game/pokerSfx';
 import { AdminSite } from './components/AdminSite';
 import { AuthScreen } from './components/AuthScreen';
+import { BeerVoucherModal } from './components/BeerVoucherModal';
 import { BottomDock, type DockPopover } from './components/BottomDock';
 import { BreathingTimer } from './components/BreathingTimer';
+import { CandleIntentionsModal } from './components/CandleIntentionsModal';
 import { CandleModal } from './components/CandleModal';
 import { ChantOverlay } from './components/ChantOverlay';
 import { CharacterCreatorModal } from './components/CharacterCreatorModal';
+import { CommemorativeGalleryModal } from './components/CommemorativeGalleryModal';
+import { DailyRewardModal } from './components/DailyRewardModal';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
 import type { JoystickVector } from './components/MobileJoystick';
 import { RecreationLounge } from './components/RecreationLounge';
@@ -31,7 +35,18 @@ import { ScheduleModal } from './components/ScheduleModal';
 import { ScriptureModal } from './components/ScriptureModal';
 import { SoloChurchBar } from './components/SoloChurchBar';
 import { TopBar } from './components/TopBar';
+import { TopUpStoreModal, type StoreTab } from './components/TopUpStoreModal';
 import { UserHubOverlay } from './components/UserHubOverlay';
+import {
+  CANDLE_INTENTION_COST,
+  CURRENCY_SHORT_VI,
+  formatCoins,
+  formatVnd,
+  getTopUpPackageById,
+  getVietnamDateKey,
+  type BeerVoucherOption,
+  type CommemorativeMedalStyle,
+} from './data/currency';
 import {
   INITIAL_INTENTIONS,
   SAMPLE_SCHEDULES,
@@ -51,30 +66,52 @@ import {
 } from './data/prayers';
 import { auth, FIREBASE_PROJECT_ID, googleProvider } from './firebase/config';
 import {
+  adminGrantGameCoins,
   adminGrantPokerChips,
-  createCommunityIntention,
+  adminUpdateVoucherRedemption,
+  claimDailyReward,
+  createCommemorativeAward,
+  createPaidCommunityIntention,
   createPrayerSchedule,
+  deleteCommemorativeAward,
   deleteCommunityIntention,
   deletePrayerSchedule,
+  ensureGameWallet,
   ensureUserProfile,
+  exchangeCoinsForPokerChips,
+  exchangePokerChipsForCoins,
   getUserCharacter,
+  redeemBeerVoucher,
+  requestCoinTopUpPackage,
   saveSanctuaryConfig,
   saveUserCharacter,
+  subscribeAllGameWallets,
   subscribeAllPokerWallets,
+  subscribeAllVoucherRedemptions,
   subscribeAttendingCharacters,
+  subscribeCommemorativeAwards,
   subscribeCommunityIntentions,
+  subscribeDailyReward,
+  subscribeGameWallet,
+  subscribeMyVoucherRedemptions,
+  subscribePokerWallet,
   subscribePrayerSchedules,
   subscribeSanctuaryConfigs,
   updateCharacterPresence,
   updatePrayerSchedule,
   type CharacterDoc,
+  type CommemorativeAwardDoc,
+  type DailyRewardDoc,
   type FirestoreIntentionDoc,
+  type GameWalletDoc,
   type PokerWalletDoc,
   type PrayerScheduleDoc,
   type SanctuaryConfigFirestoreDoc,
   type ScheduleStatus,
   type UserProfileDoc,
+  type VoucherRedemptionDoc,
 } from './firebase/firestoreService';
+import type { LuaMachInteractTab, LuaMachNearbyArea } from './three/luaMachZone';
 import { getScheduleAvailability, toLocalDateInputValue } from './utils/scheduleTime';
 
 const BASE_SANCTUARY_CANDLES = 56;
@@ -186,6 +223,7 @@ export default function App() {
   const [hubGrottoPosture, setHubGrottoPosture] = useState<ChurchPosture | null>(null);
   const [hubBenchZone, setHubBenchZone] = useState<'lavang' | 'garden' | null>(null);
   const [inLaVangZone, setInLaVangZone] = useState(false);
+  const [luaMachArea, setLuaMachArea] = useState<LuaMachNearbyArea>(null);
   const [hubPostureCommand, setHubPostureCommand] = useState<HubPostureCommand | null>(null);
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
   const [cameraPerspective, setCameraPerspective] = useState<CameraPerspective>('tpp');
@@ -241,8 +279,14 @@ export default function App() {
   const [savedSanctuaryDocs, setSavedSanctuaryDocs] = useState<
     Partial<Record<SanctuaryId, SanctuaryConfigFirestoreDoc>>
   >({});
+  const [gameWallet, setGameWallet] = useState<GameWalletDoc | null>(null);
+  const [userPokerWallet, setUserPokerWallet] = useState<PokerWalletDoc | null>(null);
+  const [allGameWallets, setAllGameWallets] = useState<GameWalletDoc[]>([]);
   const [pokerWallets, setPokerWallets] = useState<PokerWalletDoc[]>([]);
-  const [localGuestIntentions, setLocalGuestIntentions] = useState<LocalIntention[]>([]);
+  const [cloudAwards, setCloudAwards] = useState<CommemorativeAwardDoc[]>([]);
+  const [myVoucherRedemptions, setMyVoucherRedemptions] = useState<VoucherRedemptionDoc[]>([]);
+  const [allVoucherRedemptions, setAllVoucherRedemptions] = useState<VoucherRedemptionDoc[]>([]);
+  const [dailyRewardDoc, setDailyRewardDoc] = useState<DailyRewardDoc | null>(null);
 
   // Sanctuary & Prayer Mode state
   const [sanctuaryId, setSanctuaryId] = useState<SanctuaryId>('taize');
@@ -254,6 +298,12 @@ export default function App() {
 
   // Modals
   const [candleModalOpen, setCandleModalOpen] = useState(false);
+  const [candleWallOpen, setCandleWallOpen] = useState(false);
+  const [topUpStoreOpen, setTopUpStoreOpen] = useState(false);
+  const [topUpStoreTab, setTopUpStoreTab] = useState<StoreTab>('packages');
+  const [trophyModalOpen, setTrophyModalOpen] = useState(false);
+  const [beerVoucherModalOpen, setBeerVoucherModalOpen] = useState(false);
+  const [dailyRewardModalOpen, setDailyRewardModalOpen] = useState(false);
   const [scriptureModalOpen, setScriptureModalOpen] = useState(false);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   // Deterministic daily Scripture reading for today's date
@@ -371,8 +421,30 @@ export default function App() {
       author: i.characterName,
       sanctuaryId: i.sanctuaryId,
     }));
-    return [...cloudList, ...localGuestIntentions, ...INITIAL_INTENTIONS];
-  }, [firestoreIntentions, localGuestIntentions]);
+    return cloudList.length > 0 ? cloudList : INITIAL_INTENTIONS;
+  }, [firestoreIntentions]);
+
+  const userCoins = gameWallet?.coins ?? 0;
+  const canClaimDailyReward = useMemo(() => {
+    if (!firebaseUser) return true;
+    const todayKey = getVietnamDateKey();
+    return dailyRewardDoc?.lastClaimDate !== todayKey;
+  }, [firebaseUser, dailyRewardDoc]);
+
+  const openTopUpStore = useCallback((tab: StoreTab = 'packages') => {
+    setTopUpStoreTab(tab);
+    setTopUpStoreOpen(true);
+  }, []);
+
+  const openLuaMachStation = useCallback((tab: LuaMachInteractTab) => {
+    if (tab === 'trophies') {
+      setBeerVoucherModalOpen(false);
+      setTrophyModalOpen(true);
+    } else {
+      setTrophyModalOpen(false);
+      setBeerVoucherModalOpen(true);
+    }
+  }, []);
 
   const showSubtleToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -385,9 +457,7 @@ export default function App() {
     setCameraPerspective((prev) => {
       const next: CameraPerspective = prev === 'tpp' ? 'fpp' : 'tpp';
       showSubtleToast(
-        next === 'fpp'
-          ? 'Góc nhìn thứ 1 (FPP) · Kéo màn hình để xoay nhìn 360°'
-          : 'Góc nhìn thứ 3 (TPP) · Theo sát sau vai nhân vật'
+        next === 'fpp' ? 'Góc nhìn thứ 1 (FPP)' : 'Góc nhìn thứ 3 (TPP)'
       );
       return next;
     });
@@ -397,15 +467,24 @@ export default function App() {
   useEffect(() => {
     const engine = new TaizeAudioEngine();
     audioRef.current = engine;
+    let lastUnlockAttemptMs = 0;
+    let needsResumeAfterHide = true;
 
     const handleUserGestureUnlock = () => {
+      const now = performance.now();
+      if (!needsResumeAfterHide && now - lastUnlockAttemptMs < 4000) return;
+      lastUnlockAttemptMs = now;
+      needsResumeAfterHide = false;
       engine.unlock();
       pokerSfx.unlock();
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
+        needsResumeAfterHide = true;
         engine.unlock();
+      } else {
+        needsResumeAfterHide = true;
       }
     };
 
@@ -645,9 +724,14 @@ export default function App() {
       if (!user) {
         setUserProfile(null);
         setUserCharacter(null);
+        setGameWallet(null);
+        setUserPokerWallet(null);
         setAttendingCharacters([]);
-        setFirestoreIntentions([]);
+        setAllGameWallets([]);
         setPokerWallets([]);
+        setMyVoucherRedemptions([]);
+        setAllVoucherRedemptions([]);
+        setDailyRewardDoc(null);
         setAccountSyncing(false);
         setAuthReady(true);
         return;
@@ -689,7 +773,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Public real-time Firestore listeners (Admin-managed schedules & sanctuary configs shared by Guests and Users)
+  // Public real-time Firestore listeners (schedules, sanctuary configs, 7-day prayer intentions & commemorative awards)
   useEffect(() => {
     const unsubSchedules = subscribePrayerSchedules((list) => {
       setSchedules(list);
@@ -698,42 +782,79 @@ export default function App() {
     const unsubSanctuaries = subscribeSanctuaryConfigs((configMap) => {
       setSavedSanctuaryDocs(configMap);
     });
+    const unsubIntentions = subscribeCommunityIntentions((list) => {
+      setFirestoreIntentions(list);
+    });
+    const unsubAwards = subscribeCommemorativeAwards((list) => {
+      setCloudAwards(list);
+    });
 
     return () => {
       unsubSchedules();
       unsubSanctuaries();
+      unsubIntentions();
+      unsubAwards();
     };
   }, []);
 
-  // Authenticated-only real-time Firestore listeners
+  // Authenticated-only real-time Firestore listeners (characters, wallets & user's own beer vouchers)
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
+
+    const displayName = userProfile?.displayName || firebaseUser.displayName || 'Người chơi';
+    void ensureGameWallet(firebaseUser.uid, displayName).catch(() => {
+      // handled in firestoreService
+    });
 
     const unsubChars = subscribeAttendingCharacters((chars) => {
       setAttendingCharacters(chars);
       const mine = chars.find((c) => c.uid === firebaseUser.uid);
       if (mine) setUserCharacter(mine);
     });
-    const unsubIntentions = subscribeCommunityIntentions((list) => {
-      setFirestoreIntentions(list);
+    const unsubGameWallet = subscribeGameWallet(firebaseUser.uid, (w) => {
+      setGameWallet(w);
+    });
+    const unsubPokerWallet = subscribePokerWallet(firebaseUser.uid, (w) => {
+      setUserPokerWallet(w);
+    });
+    const unsubMyVouchers = subscribeMyVoucherRedemptions(firebaseUser.uid, (items) => {
+      setMyVoucherRedemptions(items);
+    });
+    const unsubDailyReward = subscribeDailyReward(firebaseUser.uid, (docData) => {
+      setDailyRewardDoc(docData);
     });
 
     return () => {
       unsubChars();
-      unsubIntentions();
+      unsubGameWallet();
+      unsubPokerWallet();
+      unsubMyVouchers();
+      unsubDailyReward();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, firebaseUser, userProfile?.displayName]);
 
-  // Admin-only subscription for all player Poker wallets (strictly gated by isAdmin & admin site)
+  // Admin-only subscriptions for all player wallets & beer voucher redemptions
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAdmin || siteMode !== 'admin') {
+      setAllGameWallets([]);
       setPokerWallets([]);
+      setAllVoucherRedemptions([]);
       return;
     }
+    const unsubGameWallets = subscribeAllGameWallets((wallets) => {
+      setAllGameWallets(wallets);
+    });
     const unsubWallets = subscribeAllPokerWallets((wallets) => {
       setPokerWallets(wallets);
     });
-    return () => unsubWallets();
+    const unsubVouchers = subscribeAllVoucherRedemptions((items) => {
+      setAllVoucherRedemptions(items);
+    });
+    return () => {
+      unsubGameWallets();
+      unsubWallets();
+      unsubVouchers();
+    };
   }, [authReady, firebaseUser, isAdmin, siteMode]);
 
   // Cycle Community Intentions softly
@@ -796,6 +917,11 @@ export default function App() {
       if (isTyping) {
         if (e.key === 'Escape') {
           setCandleModalOpen(false);
+          setCandleWallOpen(false);
+          setTopUpStoreOpen(false);
+          setTrophyModalOpen(false);
+          setBeerVoucherModalOpen(false);
+          setDailyRewardModalOpen(false);
           setScriptureModalOpen(false);
           setScheduleModalOpen(false);
         }
@@ -804,6 +930,11 @@ export default function App() {
 
       if (e.key === 'Escape') {
         setCandleModalOpen(false);
+        setCandleWallOpen(false);
+        setTopUpStoreOpen(false);
+        setTrophyModalOpen(false);
+        setBeerVoucherModalOpen(false);
+        setDailyRewardModalOpen(false);
         setScriptureModalOpen(false);
         setScheduleModalOpen(false);
         setActivePopover('none');
@@ -828,6 +959,11 @@ export default function App() {
           userZone !== 'recreation' &&
           !charModalOpen &&
           !candleModalOpen &&
+          !candleWallOpen &&
+          !topUpStoreOpen &&
+          !trophyModalOpen &&
+          !beerVoucherModalOpen &&
+          !dailyRewardModalOpen &&
           !scriptureModalOpen &&
           !scheduleModalOpen
         ) {
@@ -842,6 +978,11 @@ export default function App() {
     zenMode,
     charModalOpen,
     candleModalOpen,
+    candleWallOpen,
+    topUpStoreOpen,
+    trophyModalOpen,
+    beerVoucherModalOpen,
+    dailyRewardModalOpen,
     scriptureModalOpen,
     scheduleModalOpen,
     siteMode,
@@ -996,6 +1137,7 @@ export default function App() {
       setActivePopover('none');
       setNearbyPortal(null);
       setInLaVangZone(false);
+      setLuaMachArea(null);
       setHubGrottoPosture(null);
       setHubBenchZone(null);
       if (nextZone === 'recreation' || nextZone === 'hub') {
@@ -1018,7 +1160,7 @@ export default function App() {
           setMusicPlaying(false);
           engine.startHubAmbience();
         }
-        showSubtleToast('Quay lại Ngã Rẽ · Chọn con đường di chuyển');
+        showSubtleToast('Quảng trường Lúa Mạch Land');
       } else if (nextZone === 'solo') {
         setActiveScheduleId('');
         setActiveSampleSchedule(null);
@@ -1037,7 +1179,7 @@ export default function App() {
           }
           engine.playPrayerChime();
         }
-        showSubtleToast('Bạn đã vào Nhà Thờ · Ngồi hướng về Thánh Giá');
+        showSubtleToast('Đã vào Nhà Thờ');
       } else if (nextZone === 'recreation') {
         const engine = audioRef.current;
         if (engine) {
@@ -1045,7 +1187,7 @@ export default function App() {
           engine.stopMusic();
           setMusicPlaying(false);
         }
-        showSubtleToast('Đang ở Khu Giải Trí & Chờ Giờ Cầu Nguyện');
+        showSubtleToast('Khu Vui Chơi');
       } else {
         const engine = audioRef.current;
         if (engine) {
@@ -1058,7 +1200,7 @@ export default function App() {
           }
           engine.playPrayerChime();
         }
-        showSubtleToast('Bạn đã bước vào không gian cầu nguyện theo lịch cộng đoàn');
+        showSubtleToast('Đã vào giờ cầu nguyện');
       }
     },
     [
@@ -1101,12 +1243,17 @@ export default function App() {
     [syncChurchPostureState]
   );
 
-  const handleWalkToDestination = useCallback((portalId: HubPortalId | 'la_vang') => {
-    setWalkCommand((prev) => ({ portalId, nonce: (prev?.nonce ?? 0) + 1 }));
-    if (portalId === 'la_vang') {
-      showSubtleToast('Đang tiến về Đài Đức Mẹ · Chạm ghế đá trắng để ngồi cầu nguyện');
-    }
-  }, [showSubtleToast]);
+  const handleWalkToDestination = useCallback(
+    (portalId: HubPortalId | 'la_vang' | 'lua_mach') => {
+      setWalkCommand((prev) => ({ portalId, nonce: (prev?.nonce ?? 0) + 1 }));
+      if (portalId === 'la_vang') {
+        showSubtleToast('Đang đến Đài Đức Mẹ');
+      } else if (portalId === 'lua_mach') {
+        showSubtleToast('Đang đến Khu Lúa Mạch');
+      }
+    },
+    [showSubtleToast]
+  );
 
   const handleEnterPortal = useCallback(
     (portalId: HubPortalId) => {
@@ -1298,6 +1445,150 @@ export default function App() {
     showSubtleToast('Đã khởi tạo 4 khung giờ cầu nguyện mẫu');
   }, [firebaseUser, isAdmin, showSubtleToast]);
 
+  const handleAdminGrantGameCoins = useCallback(
+    async (
+      targetUid: string,
+      characterName: string,
+      amount: number,
+      mode: 'add' | 'set' = 'add'
+    ) => {
+      if (!isAdmin) return;
+      await adminGrantGameCoins(targetUid, characterName, amount, mode);
+      showSubtleToast(
+        mode === 'set'
+          ? `Đã đặt ví Xu của ${characterName} thành ${formatCoins(amount)} ${CURRENCY_SHORT_VI}`
+          : `Đã nạp +${formatCoins(amount)} ${CURRENCY_SHORT_VI} cho ${characterName}`
+      );
+    },
+    [isAdmin, showSubtleToast]
+  );
+
+  const handleRequestTopUpPackage = useCallback(
+    async (packageId: string, note: string) => {
+      if (!firebaseUser) {
+        setForceAuthModal(true);
+        return;
+      }
+      const displayName =
+        activeCharacter?.characterName || userProfile?.displayName || 'Người chơi';
+      await requestCoinTopUpPackage(firebaseUser.uid, displayName, packageId, note);
+      const pkg = getTopUpPackageById(packageId);
+      showSubtleToast(
+        pkg
+          ? `Đã gửi yêu cầu nạp ${pkg.nameVi} (+${formatCoins(pkg.totalCoins)} ${CURRENCY_SHORT_VI})`
+          : 'Đã gửi yêu cầu nạp Xu'
+      );
+    },
+    [firebaseUser, activeCharacter, userProfile, showSubtleToast]
+  );
+
+  const handleExchangeCoinsToPokerChips = useCallback(
+    async (coinsToSpend: number) => {
+      if (!firebaseUser) {
+        setForceAuthModal(true);
+        return;
+      }
+      const displayName =
+        activeCharacter?.characterName || userProfile?.displayName || 'Người chơi';
+      const result = await exchangeCoinsForPokerChips(firebaseUser.uid, displayName, coinsToSpend);
+      showSubtleToast(
+        `Đã đổi ${formatCoins(coinsToSpend)} ${CURRENCY_SHORT_VI} → +${result.gainedChips.toLocaleString('vi-VN')} chip`
+      );
+    },
+    [firebaseUser, activeCharacter, userProfile, showSubtleToast]
+  );
+
+  const handleExchangePokerChipsToCoins = useCallback(
+    async (chipsToSpend: number) => {
+      if (!firebaseUser) {
+        setForceAuthModal(true);
+        return;
+      }
+      const displayName =
+        activeCharacter?.characterName || userProfile?.displayName || 'Người chơi';
+      const result = await exchangePokerChipsForCoins(firebaseUser.uid, displayName, chipsToSpend);
+      showSubtleToast(
+        `Đã rút ${chipsToSpend.toLocaleString('vi-VN')} chip → +${formatCoins(result.gainedCoins)} ${CURRENCY_SHORT_VI}`
+      );
+    },
+    [firebaseUser, activeCharacter, userProfile, showSubtleToast]
+  );
+
+  const handleRedeemBeerVoucher = useCallback(
+    async (voucher: BeerVoucherOption, contactNote: string): Promise<string> => {
+      if (!firebaseUser) {
+        setForceAuthModal(true);
+        throw new Error('Vui lòng đăng nhập để đổi Voucher Bia.');
+      }
+      const displayName =
+        activeCharacter?.characterName || userProfile?.displayName || 'Người chơi';
+      const res = await redeemBeerVoucher(firebaseUser.uid, displayName, voucher, contactNote);
+      showSubtleToast(
+        `Đã đổi ${voucher.titleVi} (${formatVnd(voucher.vndValue)}) · Mã ${res.voucherCode}`
+      );
+      return res.voucherCode;
+    },
+    [firebaseUser, activeCharacter, userProfile, showSubtleToast]
+  );
+
+  const handleClaimDailyReward = useCallback(async () => {
+    if (!firebaseUser) {
+      setForceAuthModal(true);
+      throw new Error('Vui lòng đăng nhập để điểm danh.');
+    }
+    const displayName =
+      activeCharacter?.characterName || userProfile?.displayName || 'Người chơi';
+    const res = await claimDailyReward(firebaseUser.uid, displayName);
+    showSubtleToast(
+      res.milestoneBadge
+        ? `Ngày ${res.totalDays}: +${formatCoins(res.rewardCoins)} ${CURRENCY_SHORT_VI} · ${res.milestoneBadge}`
+        : `Điểm danh Ngày ${res.totalDays}: +${formatCoins(res.rewardCoins)} ${CURRENCY_SHORT_VI}`
+    );
+    return res;
+  }, [firebaseUser, activeCharacter, userProfile, showSubtleToast]);
+
+  const handleAdminUpdateVoucherRedemption = useCallback(
+    async (
+      redemption: VoucherRedemptionDoc,
+      nextStatus: 'delivered' | 'refunded',
+      adminNote: string
+    ) => {
+      if (!isAdmin) return;
+      await adminUpdateVoucherRedemption(redemption, nextStatus, adminNote);
+      showSubtleToast(
+        nextStatus === 'delivered'
+          ? `Đã xác nhận giao ${redemption.voucherTitle} (${redemption.voucherCode})`
+          : `Đã hủy đơn ${redemption.voucherCode} & hoàn ${formatCoins(redemption.costCoins)} ${CURRENCY_SHORT_VI}`
+      );
+    },
+    [isAdmin, showSubtleToast]
+  );
+
+  const handleCreateCommemorativeAward = useCallback(
+    async (input: {
+      title: string;
+      eventName: string;
+      seasonLabel: string;
+      recipientName: string;
+      description: string;
+      medalStyle: CommemorativeMedalStyle;
+    }) => {
+      if (!firebaseUser || !isAdmin) return;
+      await createCommemorativeAward(firebaseUser.uid, input);
+      showSubtleToast(`Đã thêm kỷ niệm chương "${input.title}" vào Khu Lúa Mạch`);
+    },
+    [firebaseUser, isAdmin, showSubtleToast]
+  );
+
+  const handleDeleteCommemorativeAward = useCallback(
+    async (awardId: string) => {
+      if (!isAdmin) return;
+      await deleteCommemorativeAward(awardId);
+      showSubtleToast('Đã xóa kỷ niệm chương khỏi Khu Lúa Mạch');
+    },
+    [isAdmin, showSubtleToast]
+  );
+
   const handleAdminGrantPokerChips = useCallback(
     async (
       targetUid: string,
@@ -1346,24 +1637,23 @@ export default function App() {
     [isAdmin, showSubtleToast]
   );
 
-  // Submit Prayer Candle Intention
+  // Submit Paid Prayer Candle Intention (costs 10 Xu Lúa Mạch & stays visible for 7 days)
   const handleSubmitPrayer = useCallback(
-    (text: string, author: string) => {
-      const displayAuthor = activeCharacter?.characterName || author;
-      if (firebaseUser) {
-        void createCommunityIntention(firebaseUser.uid, displayAuthor, text, sanctuaryId);
-      } else {
-        setLocalGuestIntentions((prev) => [
-          { id: `guest-${Date.now()}`, text, author: displayAuthor, sanctuaryId },
-          ...prev,
-        ]);
+    async (text: string, author: string) => {
+      if (!firebaseUser) {
+        setForceAuthModal(true);
+        throw new Error('Vui lòng đăng nhập để thắp nến gửi lời nguyện.');
       }
+      const displayAuthor = author.trim() || activeCharacter?.characterName || 'Người hành hương';
+      await createPaidCommunityIntention(firebaseUser.uid, displayAuthor, text, sanctuaryId);
       setIntentionIndex(0);
       setPrayerSpawnTrigger((n) => n + 1);
       if (isInChurchZone) {
         audioRef.current?.playPrayerChime();
       }
-      showSubtleToast('Ngọn nến cầu nguyện của bạn đã được thắp sáng');
+      showSubtleToast(
+        `Đã thắp nến (-${formatCoins(CANDLE_INTENTION_COST)} ${CURRENCY_SHORT_VI})`
+      );
     },
     [firebaseUser, activeCharacter, sanctuaryId, isInChurchZone, showSubtleToast]
   );
@@ -1475,7 +1765,10 @@ export default function App() {
           savedSanctuaryDocs={savedSanctuaryDocs}
           attendees={visibleAttendees}
           intentions={firestoreIntentions}
+          gameWallets={allGameWallets}
           pokerWallets={pokerWallets}
+          voucherRedemptions={allVoucherRedemptions}
+          commemorativeAwards={cloudAwards}
           onSwitchToUserSite={(previewId) => navigateSite('user', previewId)}
           onOpenAuth={() => setForceAuthModal(true)}
           onCreateSchedule={handleCreateSchedule}
@@ -1485,7 +1778,11 @@ export default function App() {
           onSeedSampleSchedules={handleSeedSampleSchedules}
           onSaveSanctuaryConfig={handleSaveSanctuaryConfig}
           onDeleteIntention={handleDeleteIntention}
+          onAdminGrantGameCoins={handleAdminGrantGameCoins}
           onAdminGrantPokerChips={handleAdminGrantPokerChips}
+          onAdminUpdateVoucherRedemption={handleAdminUpdateVoucherRedemption}
+          onCreateCommemorativeAward={handleCreateCommemorativeAward}
+          onDeleteCommemorativeAward={handleDeleteCommemorativeAward}
         />
 
         <AuthScreen
@@ -1547,12 +1844,12 @@ export default function App() {
   const loadingStatusLabel = !loadingAccountDone
     ? accountSyncMessage || 'Đang đồng bộ tài khoản...'
     : !sceneReady
-      ? 'Đang dựng không gian 3D Nhà Thờ & Đài Đức Mẹ...'
+      ? 'Đang tải không gian 3D...'
       : !audioPrewarmed
-        ? 'Đang khởi tạo hệ thống âm thanh...'
+        ? 'Đang khởi tạo âm thanh...'
         : loadingAllReady && needsAudioTap
-          ? 'Tất cả đã sẵn sàng · Chạm để mở âm thanh'
-          : 'Hoàn tất chuẩn bị không gian 3D...';
+          ? 'Sẵn sàng · Chạm để vào'
+          : 'Đang hoàn tất...';
 
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#0D0B0A] text-[#F5F0E6] select-none">
@@ -1582,9 +1879,19 @@ export default function App() {
         onInLaVangZoneChange={(inZone) => {
           setInLaVangZone(inZone);
           if (inZone) {
-            showSubtleToast('Chào mừng đến Đài Đức Mẹ · Bạn có thể quỳ, ngồi ghế đá trắng hoặc thắp nến');
+            showSubtleToast('Đài Đức Mẹ');
           }
         }}
+        onLuaMachAreaChange={(area) => {
+          setLuaMachArea((prev) => {
+            if (prev === null && area !== null) {
+              showSubtleToast('Khu Lúa Mạch');
+            }
+            return area;
+          });
+        }}
+        onOpenCandleWall={() => setCandleWallOpen(true)}
+        onOpenLuaMachZone={openLuaMachStation}
         onEnterPortal={handleEnterPortal}
         onPostureChange={syncChurchPostureState}
         onHubGrottoPostureChange={(p, zone) => {
@@ -1592,12 +1899,10 @@ export default function App() {
           setHubBenchZone(zone ?? null);
           if (p === 'sit') {
             showSubtleToast(
-              zone === 'lavang'
-                ? 'Đang ngồi cầu nguyện trước Đài Đức Mẹ'
-                : 'Đang ngồi ghế đá nghỉ chân & ngắm cảnh bình an'
+              zone === 'lavang' ? 'Đang ngồi tại Đài Đức Mẹ' : 'Đang ngồi ghế đá'
             );
           } else if (p === 'kneel') {
-            showSubtleToast('Đang quỳ cầu nguyện trước Đài Đức Mẹ');
+            showSubtleToast('Đang quỳ tại Đài Đức Mẹ');
           }
         }}
       />
@@ -1653,8 +1958,11 @@ export default function App() {
               schedules={schedules}
               userProfile={userProfile}
               userCharacter={activeCharacter}
+              userCoins={userCoins}
+              canClaimDailyReward={canClaimDailyReward}
               nearbyPortal={nearbyPortal}
               inLaVangZone={inLaVangZone}
+              luaMachArea={luaMachArea}
               hubGrottoPosture={hubGrottoPosture}
               hubBenchZone={hubBenchZone}
               joystickVectorRef={joystickVectorRef}
@@ -1673,6 +1981,11 @@ export default function App() {
               onResetCamera={() => setCameraResetNonce((n) => n + 1)}
               onOpenScripture={() => setScriptureModalOpen(true)}
               onOpenCandleModal={() => setCandleModalOpen(true)}
+              onOpenCandleWall={() => setCandleWallOpen(true)}
+              onOpenTrophyGallery={() => setTrophyModalOpen(true)}
+              onOpenBeerVouchers={() => setBeerVoucherModalOpen(true)}
+              onOpenDailyReward={() => setDailyRewardModalOpen(true)}
+              onOpenTopUpStore={() => openTopUpStore('packages')}
               onOpenCharacter={() => setCharModalOpen(true)}
               onOpenAuth={() => setForceAuthModal(true)}
               onSignOut={() => void handleSignOut()}
@@ -1703,17 +2016,17 @@ export default function App() {
               onChangeZone={handleChangeUserZone}
               activeSchedule={activeSchedule}
               activeIntention={allIntentions[intentionIndex] ?? null}
-              totalCandles={
-                BASE_SANCTUARY_CANDLES + firestoreIntentions.length + localGuestIntentions.length
-              }
+              totalCandles={BASE_SANCTUARY_CANDLES + firestoreIntentions.length}
               attendeeCount={sanctuaryAttendeeCount}
               userProfile={userProfile}
               userCharacter={activeCharacter}
+              userCoins={userCoins}
               zenMode={zenMode}
               onToggleZen={() => {
                 setZenMode((z) => !z);
                 setActivePopover('none');
               }}
+              onOpenTopUpStore={() => openTopUpStore('packages')}
               onOpenCharacter={() => setCharModalOpen(true)}
               onOpenAuth={() => setForceAuthModal(true)}
               onSignOut={() => void handleSignOut()}
@@ -1725,11 +2038,13 @@ export default function App() {
             {isRecreation && (
               <RecreationLounge
                 currentUserUid={firebaseUser?.uid ?? null}
+                userCoins={userCoins}
                 schedules={schedules}
                 resolvedSanctuaries={resolvedSanctuaries}
                 sanctuaryCenterpieces={sanctuaryCenterpieces}
                 userCharacter={activeCharacter}
                 onOpenAuth={() => setForceAuthModal(true)}
+                onOpenTopUpStore={openTopUpStore}
                 onEnterCommunityPrayer={(sched) => {
                   if (sched) {
                     const isReal = schedules.some((s) => s.id === sched.id);
@@ -1830,8 +2145,82 @@ export default function App() {
           {/* Modals */}
           <CandleModal
             open={candleModalOpen}
+            isSignedIn={Boolean(firebaseUser)}
+            userCoins={userCoins}
+            defaultAuthor={activeCharacter?.characterName || userProfile?.displayName || ''}
             onClose={() => setCandleModalOpen(false)}
+            onOpenAuth={() => setForceAuthModal(true)}
+            onOpenTopUp={() => openTopUpStore('packages')}
             onSubmitPrayer={handleSubmitPrayer}
+          />
+
+          <CandleIntentionsModal
+            open={candleWallOpen}
+            intentions={firestoreIntentions}
+            userCoins={userCoins}
+            onClose={() => setCandleWallOpen(false)}
+            onOpenLightCandle={() => setCandleModalOpen(true)}
+          />
+
+          <TopUpStoreModal
+            open={topUpStoreOpen}
+            initialTab={topUpStoreTab}
+            isSignedIn={Boolean(firebaseUser)}
+            userUid={firebaseUser?.uid ?? null}
+            characterName={
+              activeCharacter?.characterName || userProfile?.displayName || 'Người chơi'
+            }
+            gameWallet={gameWallet}
+            pokerWallet={userPokerWallet}
+            onClose={() => setTopUpStoreOpen(false)}
+            onOpenAuth={() => {
+              setTopUpStoreOpen(false);
+              setForceAuthModal(true);
+            }}
+            onOpenLuaMachVouchers={() => {
+              setTopUpStoreOpen(false);
+              setBeerVoucherModalOpen(true);
+            }}
+            onRequestTopUpPackage={handleRequestTopUpPackage}
+            onExchangeCoinsToPokerChips={handleExchangeCoinsToPokerChips}
+            onExchangePokerChipsToCoins={handleExchangePokerChipsToCoins}
+          />
+
+          <CommemorativeGalleryModal
+            open={trophyModalOpen}
+            cloudAwards={cloudAwards}
+            onClose={() => setTrophyModalOpen(false)}
+          />
+
+          <BeerVoucherModal
+            open={beerVoucherModalOpen}
+            isSignedIn={Boolean(firebaseUser)}
+            gameWallet={gameWallet}
+            pokerWallet={userPokerWallet}
+            myRedemptions={myVoucherRedemptions}
+            onClose={() => setBeerVoucherModalOpen(false)}
+            onOpenAuth={() => {
+              setBeerVoucherModalOpen(false);
+              setForceAuthModal(true);
+            }}
+            onOpenTopUpStore={(tab) => {
+              setBeerVoucherModalOpen(false);
+              openTopUpStore(tab ?? 'packages');
+            }}
+            onRedeemBeerVoucher={handleRedeemBeerVoucher}
+          />
+
+          <DailyRewardModal
+            open={dailyRewardModalOpen}
+            isSignedIn={Boolean(firebaseUser)}
+            dailyReward={dailyRewardDoc}
+            userCoins={userCoins}
+            onClose={() => setDailyRewardModalOpen(false)}
+            onOpenAuth={() => {
+              setDailyRewardModalOpen(false);
+              setForceAuthModal(true);
+            }}
+            onClaimDailyReward={handleClaimDailyReward}
           />
 
           <ScriptureModal

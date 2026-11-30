@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookOpen,
   Coins,
   History,
@@ -19,16 +20,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { CURRENCY_SHORT_VI, formatCoins } from '../data/currency';
 import {
   getPokerRoomById,
   POKER_ROOMS,
   type PokerRoomId,
 } from '../data/pokerRooms';
 import {
-  ADMIN_STARTING_CHIPS,
   advanceStreet,
   applyPlayerAction,
-  BIG_BLIND,
   createEmptyPokerTableState,
   formatChips,
   formatRank,
@@ -37,7 +37,6 @@ import {
   getLegalActions,
   isRedSuit,
   seatRealPlayer,
-  SMALL_BLIND,
   startNewHand,
   topUpSeatedPlayer,
   unseatRealPlayer,
@@ -61,19 +60,21 @@ import { PokerHallView, type PokerRoomSummary } from './PokerHallView';
 
 interface PokerRoomProps {
   currentUserUid: string | null;
+  userCoins: number;
   heroName: string;
   initialRoomId?: PokerRoomId | null;
   onOpenAuth: () => void;
+  onOpenTopUpStore: (tab?: 'packages' | 'exchange') => void;
   onExitRoom: () => void;
 }
 
 const PHASE_LABELS: Record<PokerGameState['phase'], string> = {
-  WAITING: 'Chờ người chơi',
-  PREFLOP: 'Vòng Pre-Flop',
-  FLOP: 'Vòng Flop',
-  TURN: 'Vòng Turn',
-  RIVER: 'Vòng River',
-  SHOWDOWN: 'Showdown · Mở bài',
+  WAITING: 'Đang chờ',
+  PREFLOP: 'Pre-Flop',
+  FLOP: 'Flop',
+  TURN: 'Turn',
+  RIVER: 'River',
+  SHOWDOWN: 'Mở bài',
 };
 
 // Symmetrical 10-Max oval seat coordinates (leaving generous center space for 3D Dealer & Community Cards)
@@ -91,16 +92,16 @@ const DESKTOP_SEAT_POSITIONS: Array<{ left: string; top: string; betOffset: stri
 ];
 
 const HAND_RANKINGS_GUIDE = [
-  { rank: '1', name: 'Sảnh Chúa (Royal Flush)', example: 'A♠ K♠ Q♠ J♠ 10♠', desc: '5 lá liên tiếp từ 10 đến Át cùng chất — mạnh nhất.' },
-  { rank: '2', name: 'Thùng Phá Sảnh (Straight Flush)', example: '9♥ 8♥ 7♥ 6♥ 5♥', desc: '5 lá liên tiếp và cùng chất.' },
-  { rank: '3', name: 'Tứ Quý (Four of a Kind)', example: 'K♠ K♥ K♦ K♣ 7♠', desc: '4 lá cùng giá trị + 1 lá lẻ.' },
-  { rank: '4', name: 'Cù Lũ (Full House)', example: 'Q♠ Q♥ Q♦ 9♣ 9♠', desc: '1 Sám Cô kết hợp 1 Đôi.' },
-  { rank: '5', name: 'Thùng (Flush)', example: 'A♦ J♦ 8♦ 5♦ 2♦', desc: '5 lá cùng chất bất kỳ.' },
-  { rank: '6', name: 'Sảnh (Straight)', example: '10♠ 9♦ 8♣ 7♥ 6♠', desc: '5 lá liên tiếp khác chất (A-2-3-4-5 là sảnh nhỏ nhất).' },
-  { rank: '7', name: 'Sám Cô (Three of a Kind)', example: 'J♠ J♥ J♦ A♣ 4♠', desc: '3 lá cùng giá trị.' },
-  { rank: '8', name: 'Hai Đôi (Two Pair)', example: 'A♠ A♦ 8♥ 8♣ K♠', desc: '2 đôi khác nhau + 1 lá lẻ.' },
-  { rank: '9', name: 'Một Đôi (One Pair)', example: '10♥ 10♣ A♠ 9♦ 4♣', desc: '2 lá cùng giá trị.' },
-  { rank: '10', name: 'Mậu Thầu (High Card)', example: 'A♠ Q♦ 9♣ 6♥ 2♠', desc: 'Không tạo thành bộ — so lá cao nhất.' },
+  { rank: '1', name: 'Sảnh Chúa (Royal Flush)', example: 'A♠ K♠ Q♠ J♠ 10♠', desc: '10-J-Q-K-A cùng chất' },
+  { rank: '2', name: 'Thùng Phá Sảnh', example: '9♥ 8♥ 7♥ 6♥ 5♥', desc: '5 lá liên tiếp cùng chất' },
+  { rank: '3', name: 'Tứ Quý', example: 'K♠ K♥ K♦ K♣ 7♠', desc: '4 lá cùng số' },
+  { rank: '4', name: 'Cù Lũ', example: 'Q♠ Q♥ Q♦ 9♣ 9♠', desc: '1 Sám + 1 Đôi' },
+  { rank: '5', name: 'Thùng (Flush)', example: 'A♦ J♦ 8♦ 5♦ 2♦', desc: '5 lá cùng chất' },
+  { rank: '6', name: 'Sảnh (Straight)', example: '10♠ 9♦ 8♣ 7♥ 6♠', desc: '5 lá liên tiếp' },
+  { rank: '7', name: 'Sám Cô', example: 'J♠ J♥ J♦ A♣ 4♠', desc: '3 lá cùng số' },
+  { rank: '8', name: 'Hai Đôi', example: 'A♠ A♦ 8♥ 8♣ K♠', desc: '2 đôi khác nhau' },
+  { rank: '9', name: 'Một Đôi', example: '10♥ 10♣ A♠ 9♦ 4♣', desc: '2 lá cùng số' },
+  { rank: '10', name: 'Mậu Thầu', example: 'A♠ Q♦ 9♣ 6♥ 2♠', desc: 'So lá cao nhất' },
 ];
 
 function PlayingCard({
@@ -210,28 +211,32 @@ function actionColorClass(kind: PokerPlayer['lastActionKind']): string {
 
 export function PokerRoom({
   currentUserUid,
+  userCoins,
   heroName,
   initialRoomId = null,
   onOpenAuth,
+  onOpenTopUpStore,
   onExitRoom,
 }: PokerRoomProps) {
   const [selectedRoomId, setSelectedRoomId] = useState<PokerRoomId | null>(initialRoomId);
   const [roomSummaries, setRoomSummaries] = useState<Partial<Record<PokerRoomId, PokerRoomSummary>>>({});
-  const [game, setGame] = useState<PokerGameState>(() => createEmptyPokerTableState());
+  const activeRoomConfig = useMemo(
+    () => getPokerRoomById(selectedRoomId ?? 'room_1'),
+    [selectedRoomId]
+  );
+
+  const [game, setGame] = useState<PokerGameState>(() =>
+    createEmptyPokerTableState(activeRoomConfig.smallBlind, activeRoomConfig.bigBlind)
+  );
   const [tableExistsInCloud, setTableExistsInCloud] = useState(false);
   const [wallet, setWallet] = useState<PokerWalletDoc | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
-  const [raiseAmount, setRaiseAmount] = useState<number>(BIG_BLIND * 2);
+  const [raiseAmount, setRaiseAmount] = useState<number>(activeRoomConfig.bigBlind * 2);
   const [dealingPulse, setDealingPulse] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-
-  const activeRoomConfig = useMemo(
-    () => getPokerRoomById(selectedRoomId ?? 'room_1'),
-    [selectedRoomId]
-  );
 
   const prevPhaseRef = useRef(game.phase);
   const prevHandRef = useRef(game.handNumber);
@@ -282,7 +287,9 @@ export function PokerRoom({
   // Subscribe to the currently entered Poker room table (room_1 .. room_5)
   useEffect(() => {
     if (!selectedRoomId) return;
-    setGame(createEmptyPokerTableState());
+    const roomCfg = getPokerRoomById(selectedRoomId);
+    setGame(createEmptyPokerTableState(roomCfg.smallBlind, roomCfg.bigBlind));
+    setRaiseAmount(roomCfg.bigBlind * 2);
     setTableExistsInCloud(false);
 
     if (!currentUserUid) return;
@@ -419,7 +426,7 @@ export function PokerRoom({
     setBusyAction(true);
     try {
       await requestAdminChips(currentUserUid, heroName);
-      showNotice('Đã gửi yêu cầu nạp 10.000 chip khởi điểm đến Admin!');
+      showNotice('Đã gửi yêu cầu nạp chip đến Admin.');
     } finally {
       setBusyAction(false);
     }
@@ -432,30 +439,49 @@ export function PokerRoom({
         return;
       }
       if (mySeatIndex >= 0) {
-        showNotice(`Bạn đang ngồi tại Ghế ${mySeatIndex + 1}.`);
+        showNotice(`Bạn đang ngồi Ghế ${mySeatIndex + 1}.`);
         return;
       }
-      if (walletChips < BIG_BLIND) {
+      if (walletChips < activeRoomConfig.minBuyIn) {
         showNotice(
-          `Ví của bạn hiện có ${formatChips(walletChips)} chip (cần tối thiểu ${BIG_BLIND} chip). Hãy gửi yêu cầu để Admin nạp 10.000 chip khởi điểm.`
+          `Cần tối thiểu ${formatChips(activeRoomConfig.minBuyIn)} chip (ví còn ${formatChips(walletChips)}).`
         );
         return;
       }
 
       setBusyAction(true);
       try {
-        const buyIn = Math.min(walletChips, ADMIN_STARTING_CHIPS);
+        const buyIn = Math.min(walletChips, activeRoomConfig.defaultBuyIn);
         const remainingWallet = walletChips - buyIn;
-        const nextTable = seatRealPlayer(game, seatIndex, currentUserUid, heroName, buyIn);
+        const baseTable =
+          game.phase === 'WAITING'
+            ? {
+                ...game,
+                smallBlind: activeRoomConfig.smallBlind,
+                bigBlind: activeRoomConfig.bigBlind,
+                minRaise: activeRoomConfig.bigBlind,
+              }
+            : game;
+        const nextTable = seatRealPlayer(baseTable, seatIndex, currentUserUid, heroName, buyIn);
         await updateOwnPokerWalletChips(currentUserUid, heroName, remainingWallet);
         await commitTableState(nextTable);
         pokerSfx.playChipClink(true);
-        showNotice(`Đã ngồi vào Ghế ${seatIndex + 1} với ${formatChips(buyIn)} chip.`);
+        showNotice(`Đã ngồi Ghế ${seatIndex + 1} (${formatChips(buyIn)} chip).`);
       } finally {
         setBusyAction(false);
       }
     },
-    [currentUserUid, mySeatIndex, walletChips, game, heroName, commitTableState, onOpenAuth, showNotice]
+    [
+      currentUserUid,
+      mySeatIndex,
+      walletChips,
+      activeRoomConfig,
+      game,
+      heroName,
+      commitTableState,
+      onOpenAuth,
+      showNotice,
+    ]
   );
 
   const handleStandUp = useCallback(async () => {
@@ -467,7 +493,7 @@ export function PokerRoom({
       if (refundedChips > 0) {
         await updateOwnPokerWalletChips(currentUserUid, heroName, walletChips + refundedChips);
       }
-      showNotice(`Đã đứng dậy và hoàn ${formatChips(refundedChips)} chip về ví.`);
+      showNotice(`Hoàn ${formatChips(refundedChips)} chip về ví.`);
     } finally {
       setBusyAction(false);
     }
@@ -476,37 +502,57 @@ export function PokerRoom({
   const handleTopUpFromWallet = useCallback(async () => {
     if (!currentUserUid || mySeatIndex < 0 || walletChips <= 0) return;
     if (game.phase !== 'WAITING' && game.phase !== 'SHOWDOWN') {
-      showNotice('Vui lòng đợi ván bài hiện tại kết thúc để mang thêm chip từ ví lên bàn.');
+      showNotice('Chờ hết ván để thêm chip.');
       return;
     }
     setBusyAction(true);
     try {
-      const addAmount = Math.min(walletChips, ADMIN_STARTING_CHIPS);
+      const addAmount = Math.min(walletChips, activeRoomConfig.defaultBuyIn);
       const nextTable = topUpSeatedPlayer(game, mySeatIndex, addAmount);
       await updateOwnPokerWalletChips(currentUserUid, heroName, walletChips - addAmount);
       await commitTableState(nextTable);
       pokerSfx.playChipClink(true);
-      showNotice(`Đã mang thêm ${formatChips(addAmount)} chip từ ví lên bàn.`);
+      showNotice(`Đã thêm +${formatChips(addAmount)} chip.`);
     } finally {
       setBusyAction(false);
     }
-  }, [currentUserUid, mySeatIndex, walletChips, game, heroName, commitTableState, showNotice]);
+  }, [
+    currentUserUid,
+    mySeatIndex,
+    walletChips,
+    activeRoomConfig.defaultBuyIn,
+    game,
+    heroName,
+    commitTableState,
+    showNotice,
+  ]);
 
   const handleDealNewHand = useCallback(async () => {
     if (!currentUserUid) return;
     if (readyPlayersCount < 2) {
-      showNotice('Cần tối thiểu 2 người chơi thật có chip ngồi tại bàn để chia bài.');
+      showNotice('Cần tối thiểu 2 người có chip.');
       return;
     }
     setBusyAction(true);
     try {
-      const next = startNewHand(game);
+      const next = startNewHand(game, {
+        smallBlind: activeRoomConfig.smallBlind,
+        bigBlind: activeRoomConfig.bigBlind,
+      });
       setDealingPulse((n) => n + 1);
       await commitTableState(next);
     } finally {
       setBusyAction(false);
     }
-  }, [currentUserUid, readyPlayersCount, game, commitTableState, showNotice]);
+  }, [
+    currentUserUid,
+    readyPlayersCount,
+    game,
+    activeRoomConfig.smallBlind,
+    activeRoomConfig.bigBlind,
+    commitTableState,
+    showNotice,
+  ]);
 
   const handleHeroAction = useCallback(
     async (action: PlayerActionType, customAmount?: number) => {
@@ -528,11 +574,12 @@ export function PokerRoom({
 
   const setRaisePreset = useCallback(
     (target: number) => {
-      const rounded = Math.round(target / SMALL_BLIND) * SMALL_BLIND;
+      const step = Math.max(1, activeRoomConfig.smallBlind);
+      const rounded = Math.round(target / step) * step;
       const clamped = Math.max(legalActions.minRaiseTo, Math.min(legalActions.maxRaiseTo, rounded));
       setRaiseAmount(clamped);
     },
-    [legalActions.minRaiseTo, legalActions.maxRaiseTo]
+    [activeRoomConfig.smallBlind, legalActions.minRaiseTo, legalActions.maxRaiseTo]
   );
 
   const shouldRevealSeatCards = (p: PokerPlayer) => {
@@ -551,7 +598,7 @@ export function PokerRoom({
 
   const handleOpenRoomPicker = useCallback(() => {
     if (mySeatIndex >= 0) {
-      showNotice('Hãy nhấn "Đứng dậy" để hoàn chip về ví trước khi đổi sang phòng Poker khác.');
+      showNotice('Nhấn "Đứng dậy" trước khi đổi phòng.');
       return;
     }
     setShowHistoryDrawer(false);
@@ -564,12 +611,14 @@ export function PokerRoom({
       <PokerHallView
         roomSummaries={roomSummaries}
         walletChips={walletChips}
+        userCoins={userCoins}
         isSignedIn={Boolean(currentUserUid)}
         onSelectRoom={(rid) => {
           setSelectedRoomId(rid);
           setDealingPulse(0);
         }}
         onOpenAuth={onOpenAuth}
+        onOpenTopUpStore={onOpenTopUpStore}
         onExitHall={onExitRoom}
       />
     );
@@ -612,13 +661,13 @@ export function PokerRoom({
               </span>
             </div>
             <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5 tabular-nums truncate">
-              <span className="text-[#FDE68A]/90 truncate">{activeRoomConfig.dealerName}</span>
+              <span className="text-[#FDE68A]/90 truncate">Mức {activeRoomConfig.tierLabelVi}</span>
               <span>·</span>
-              <span>{occupiedPlayers.length}/10 ghế</span>
-              <span className="hidden sm:inline">·</span>
-              <span className="hidden sm:inline">
-                Blinds {SMALL_BLIND}/{BIG_BLIND}
+              <span>
+                {formatChips(activeRoomConfig.smallBlind)}/{formatChips(activeRoomConfig.bigBlind)}
               </span>
+              <span className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline">{occupiedPlayers.length}/10 ghế</span>
               <span className="hidden lg:inline">·</span>
               <span className="hidden lg:inline text-[#10B981]">{PHASE_LABELS[game.phase]}</span>
             </div>
@@ -626,13 +675,27 @@ export function PokerRoom({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Player Wallet Chip Indicator */}
+          {/* Player Wallet Chip Indicator + Quick Exchange from Xu Lúa Mạch */}
           {currentUserUid ? (
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#F59E0B]/40 bg-[#18140C] px-2.5 py-1.5 text-xs tabular-nums">
-              <Wallet className="h-3.5 w-3.5 text-[#F59E0B] shrink-0" />
-              <span className="text-[#CBD5E1] hidden sm:inline">Ví:</span>
-              <span className="font-bold text-[#FDE68A]">{formatChips(walletChips)}</span>
-            </div>
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenTopUpStore('exchange')}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/14 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/24 cursor-pointer whitespace-nowrap tabular-nums"
+                title="Đổi Xu Lúa Mạch sang Chip Poker"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                <span className="hidden md:inline">
+                  {formatCoins(userCoins)} {CURRENCY_SHORT_VI} →
+                </span>
+                <span>Đổi chip</span>
+              </button>
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#F59E0B]/40 bg-[#18140C] px-2.5 py-1.5 text-xs tabular-nums">
+                <Wallet className="h-3.5 w-3.5 text-[#F59E0B] shrink-0" />
+                <span className="text-[#CBD5E1] hidden sm:inline">Ví:</span>
+                <span className="font-bold text-[#FDE68A]">{formatChips(walletChips)}</span>
+              </div>
+            </>
           ) : (
             <button
               type="button"
@@ -1195,7 +1258,7 @@ export function PokerRoom({
           {!currentUserUid ? (
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
               <div className="text-xs sm:text-sm text-[#CBD5E1] text-center sm:text-left">
-                Đăng nhập tài khoản để nhận ví 10.000 chip khởi điểm từ Admin và ngồi vào bàn chơi cùng mọi người.
+                Đăng nhập để ngồi vào bàn chơi.
               </div>
               <button
                 type="button"
@@ -1203,7 +1266,7 @@ export function PokerRoom({
                 className="min-h-[46px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#F59E0B] px-5 py-2 text-xs sm:text-sm font-bold text-[#090D0B] hover:bg-[#FBBF24] active:scale-[0.98] cursor-pointer whitespace-nowrap"
               >
                 <LogIn className="h-4 w-4" />
-                <span>Đăng nhập ngay</span>
+                <span>Đăng nhập</span>
               </button>
             </div>
           ) : isMyTurn ? (
@@ -1247,7 +1310,7 @@ export function PokerRoom({
                       type="range"
                       min={legalActions.minRaiseTo}
                       max={legalActions.maxRaiseTo}
-                      step={SMALL_BLIND}
+                      step={activeRoomConfig.smallBlind}
                       value={raiseAmount}
                       onChange={(e) => setRaiseAmount(Number(e.target.value))}
                       className="w-full h-2 accent-[#F59E0B] cursor-pointer"
@@ -1331,42 +1394,49 @@ export function PokerRoom({
                 )}
                 <span className="truncate">
                   {game.phase === 'SHOWDOWN' && game.winners.length > 0
-                    ? `Thắng ván: ${game.winners
+                    ? `Thắng: ${game.winners
                         .map((w) => `${w.playerName} (+${formatChips(w.amount)})`)
                         .join(' · ')}`
                     : game.autoRunout
-                      ? 'Các người chơi đã All-In — Nữ Dealer đang lật các lá bài chung...'
+                      ? 'All-In · Đang mở bài...'
                       : activePlayerName
-                        ? `Đang chờ lượt của ${activePlayerName}...`
+                        ? `Lượt ${activePlayerName}...`
                         : mySeatIndex < 0
-                          ? walletChips < BIG_BLIND
-                            ? 'Ví chưa đủ chip — Chip khởi điểm 10.000 sẽ do Admin nạp.'
-                            : 'Chạm vào một ghế trống trên bàn để ngồi tham gia chơi.'
+                          ? walletChips < activeRoomConfig.minBuyIn
+                            ? `Cần tối thiểu ${formatChips(activeRoomConfig.minBuyIn)} chip để ngồi.`
+                            : 'Chạm ghế trống để ngồi.'
                           : readyPlayersCount < 2
-                            ? `Đang chờ thêm người chơi thật (${readyPlayersCount}/10 sẵn sàng · cần tối thiểu 2 người).`
-                            : 'Đã đủ người chơi thật tại bàn — sẵn sàng chia bài!'}
+                            ? `Đang chờ thêm người (${readyPlayersCount}/10).`
+                            : 'Sẵn sàng chia bài!'}
                 </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {/* Admin Chip Top-Up Request when wallet & table stack are low */}
-                {walletChips < BIG_BLIND && (!mySeat || mySeat.chips < BIG_BLIND) && (
-                  <button
-                    type="button"
-                    disabled={busyAction || Boolean(wallet?.chipRequestPending)}
-                    onClick={() => void handleRequestAdminChips()}
-                    className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/55 bg-[#F59E0B]/18 px-4 py-2 text-xs font-semibold text-[#FDE68A] hover:bg-[#F59E0B]/28 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>
-                      {wallet?.chipRequestPending
-                        ? 'Đã gửi yêu cầu · Chờ Admin nạp 10.000 chip'
-                        : 'Yêu cầu Admin nạp 10.000 chip'}
-                    </span>
-                  </button>
-                )}
+                {/* Exchange Xu Lúa Mạch to Poker Chips OR request Admin chips when balance is low */}
+                {walletChips < activeRoomConfig.minBuyIn &&
+                  (!mySeat || mySeat.chips < activeRoomConfig.bigBlind) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onOpenTopUpStore(userCoins > 0 ? 'exchange' : 'packages')}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-[#041B12] hover:bg-emerald-400 cursor-pointer whitespace-nowrap"
+                      >
+                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                        <span>{userCoins > 0 ? 'Đổi Xu → Chip' : 'Nạp Xu'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction || Boolean(wallet?.chipRequestPending)}
+                        onClick={() => void handleRequestAdminChips()}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/55 bg-[#F59E0B]/18 px-3.5 py-2 text-xs font-semibold text-[#FDE68A] hover:bg-[#F59E0B]/28 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>{wallet?.chipRequestPending ? 'Đã gửi' : 'Xin chip'}</span>
+                      </button>
+                    </>
+                  )}
 
-                {/* Bring Admin-funded wallet chips onto table between hands */}
+                {/* Bring wallet chips onto table between hands */}
                 {mySeatIndex >= 0 &&
                   walletChips > 0 &&
                   (game.phase === 'WAITING' || game.phase === 'SHOWDOWN') && (
@@ -1374,10 +1444,10 @@ export function PokerRoom({
                       type="button"
                       disabled={busyAction}
                       onClick={() => void handleTopUpFromWallet()}
-                      className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/45 bg-[#1B170D] px-3.5 py-2 text-xs font-medium text-[#FDE68A] hover:bg-[#2A2211] cursor-pointer whitespace-nowrap"
+                      className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#F59E0B]/45 bg-[#1B170D] px-3.5 py-2 text-xs font-medium text-[#FDE68A] hover:bg-[#2A2211] cursor-pointer whitespace-nowrap tabular-nums"
                     >
                       <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
-                      <span>Mang chip từ ví (+{formatChips(Math.min(walletChips, ADMIN_STARTING_CHIPS))})</span>
+                      <span>+{formatChips(Math.min(walletChips, activeRoomConfig.defaultBuyIn))} chip</span>
                     </button>
                   )}
 
@@ -1390,14 +1460,17 @@ export function PokerRoom({
                     className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs sm:text-sm font-bold text-[#041B12] hover:bg-[#34D399] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    <span>Dealer Chia Ván Mới</span>
+                    <span>Chia bài</span>
                   </button>
                 )}
 
                 {!canDealNow && mySeatIndex >= 0 && game.phase === 'WAITING' && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8]">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8] tabular-nums">
                     <ShieldCheck className="h-4 w-4 text-[#10B981]" />
-                    <span>Blinds {SMALL_BLIND}/{BIG_BLIND}</span>
+                    <span>
+                      Blinds {formatChips(activeRoomConfig.smallBlind)}/
+                      {formatChips(activeRoomConfig.bigBlind)}
+                    </span>
                   </span>
                 )}
               </div>
@@ -1425,11 +1498,11 @@ export function PokerRoom({
             >
               <div className="px-5 py-4 border-b border-[#F5F0E6]/10 flex items-center justify-between">
                 <div>
-                  <h2 className="font-serif text-xl text-[#F5F0E6]">
-                    Luật Chơi &amp; Thứ Tự Bài Texas Hold&apos;em
-                  </h2>
-                  <p className="text-xs text-[#94A3B8]">
-                    Bàn 10 người thật · Khởi điểm 10.000 chip (Admin nạp) · Blinds {SMALL_BLIND}/{BIG_BLIND}
+                  <h2 className="font-serif text-xl text-[#F5F0E6]">Luật Texas Hold&apos;em</h2>
+                  <p className="text-xs text-[#94A3B8] tabular-nums">
+                    {activeRoomConfig.roomCode} · Mức {activeRoomConfig.tierLabelVi} · Blinds{' '}
+                    {formatChips(activeRoomConfig.smallBlind)}/
+                    {formatChips(activeRoomConfig.bigBlind)}
                   </p>
                 </div>
                 <button
@@ -1442,21 +1515,18 @@ export function PokerRoom({
               </div>
 
               <div className="p-5 overflow-y-auto space-y-5 text-xs sm:text-sm text-[#CBD5E1]">
-                <div className="rounded-xl border border-[#F59E0B]/25 bg-[#18231E] p-4 space-y-2 leading-relaxed">
-                  <div className="font-semibold text-[#FDE68A]">Quy định bàn chơi</div>
+                <div className="rounded-xl border border-[#F59E0B]/25 bg-[#18231E] p-3.5 space-y-1.5 tabular-nums">
                   <p>
-                    1. <strong>100% người chơi thật</strong> (không có bot mô phỏng). Cần tối thiểu 2 người ngồi vào bàn để Nữ Dealer bắt đầu chia bài.
+                    • Mức phòng: <strong>Mức {activeRoomConfig.tierLabelVi}</strong> · SB{' '}
+                    <strong>{formatChips(activeRoomConfig.smallBlind)}</strong> / BB{' '}
+                    <strong>{formatChips(activeRoomConfig.bigBlind)}</strong> · Tối thiểu{' '}
+                    <strong>{formatChips(activeRoomConfig.minBuyIn)} chip</strong>.
                   </p>
-                  <p>
-                    2. <strong>Chip khởi điểm 10.000</strong> do Admin cấp trực tiếp vào ví của từng tài khoản. Mức mù bắt buộc <strong>Small Blind 50</strong> · <strong>Big Blind 100</strong>.
-                  </p>
-                  <p>
-                    3. Trải qua 4 vòng cược chuẩn: <strong>Pre-Flop</strong> → <strong>Flop</strong> (3 lá chung) → <strong>Turn</strong> → <strong>River</strong> → <strong>Showdown</strong> (hỗ trợ đầy đủ Pot Chính / Pot Phụ khi All-In).
-                  </p>
+                  <p>• 4 vòng: Pre-Flop → Flop → Turn → River → Showdown.</p>
                 </div>
 
                 <div className="space-y-2">
-                  <div className="font-semibold text-[#F5F0E6]">Thứ tự mạnh yếu từ cao đến thấp</div>
+                  <div className="font-semibold text-[#F5F0E6]">Thứ tự bộ bài (mạnh → yếu)</div>
                   <div className="divide-y divide-[#F5F0E6]/8 rounded-xl border border-[#F5F0E6]/10 bg-[#0C1310] overflow-hidden">
                     {HAND_RANKINGS_GUIDE.map((item) => (
                       <div

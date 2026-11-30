@@ -19,7 +19,8 @@ import {
   type InstancedCrowdHandle,
 } from '../three/crowdRenderer';
 import { buildCrossroadsHub, type CrossroadsHubInstance } from '../three/hubBuilder';
-import { LA_VANG_POS, LA_VANG_YAW } from '../three/laVangShrine';
+import type { BoxObstacle } from '../three/laVangShrine';
+import type { LuaMachInteractTab, LuaMachNearbyArea } from '../three/luaMachZone';
 import { createProceduralTextures, type ProceduralTexturePack } from '../three/proceduralTextures';
 import {
   buildAssisiSanctuary,
@@ -39,7 +40,7 @@ export interface SanctuaryVisualState {
 }
 
 export interface WalkCommand {
-  portalId: HubPortalId | 'la_vang';
+  portalId: HubPortalId | 'la_vang' | 'lua_mach';
   nonce: number;
 }
 
@@ -73,12 +74,15 @@ interface SceneCanvasProps {
   joystickInputRef?: MutableRefObject<JoystickVector>;
   onNearbyPortalChange?: (portalId: HubPortalId | null) => void;
   onInLaVangZoneChange?: (inZone: boolean) => void;
+  onLuaMachAreaChange?: (area: LuaMachNearbyArea) => void;
   onEnterPortal?: (portalId: HubPortalId) => void;
   onPostureChange?: (posture: ChurchPosture) => void;
   onHubGrottoPostureChange?: (
     posture: ChurchPosture | null,
     zone?: 'lavang' | 'garden' | null
   ) => void;
+  onOpenCandleWall?: () => void;
+  onOpenLuaMachZone?: (tab: LuaMachInteractTab) => void;
   onSceneReady?: () => void;
 }
 
@@ -181,9 +185,12 @@ export function SceneCanvas({
   joystickInputRef,
   onNearbyPortalChange,
   onInLaVangZoneChange,
+  onLuaMachAreaChange,
   onEnterPortal,
   onPostureChange,
   onHubGrottoPostureChange,
+  onOpenCandleWall,
+  onOpenLuaMachZone,
   onSceneReady,
 }: SceneCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -202,9 +209,12 @@ export function SceneCanvas({
   const selfCharacterRef = useRef<CharacterDoc | null>(selfCharacter);
   const onNearbyPortalChangeRef = useRef(onNearbyPortalChange);
   const onInLaVangZoneChangeRef = useRef(onInLaVangZoneChange);
+  const onLuaMachAreaChangeRef = useRef(onLuaMachAreaChange);
   const onEnterPortalRef = useRef(onEnterPortal);
   const onPostureChangeRef = useRef(onPostureChange);
   const onHubGrottoPostureChangeRef = useRef(onHubGrottoPostureChange);
+  const onOpenCandleWallRef = useRef(onOpenCandleWall);
+  const onOpenLuaMachZoneRef = useRef(onOpenLuaMachZone);
   const onSceneReadyRef = useRef(onSceneReady);
   const joystickRefHolder = useRef(joystickInputRef);
 
@@ -215,7 +225,9 @@ export function SceneCanvas({
   >(null);
   const spawnCandleFnRef = useRef<(() => void) | null>(null);
   const syncAvatarsFnRef = useRef<(() => void) | null>(null);
-  const walkToPortalFnRef = useRef<((portalId: HubPortalId | 'la_vang') => void) | null>(null);
+  const walkToPortalFnRef = useRef<((portalId: HubPortalId | 'la_vang' | 'lua_mach') => void) | null>(
+    null
+  );
   const applyChurchPostureFnRef = useRef<((p: ChurchPosture) => void) | null>(null);
   const applyHubGrottoPostureFnRef = useRef<((p: ChurchPosture | null) => void) | null>(null);
   const resetCameraFnRef = useRef<(() => void) | null>(null);
@@ -226,17 +238,23 @@ export function SceneCanvas({
   useEffect(() => {
     onNearbyPortalChangeRef.current = onNearbyPortalChange;
     onInLaVangZoneChangeRef.current = onInLaVangZoneChange;
+    onLuaMachAreaChangeRef.current = onLuaMachAreaChange;
     onEnterPortalRef.current = onEnterPortal;
     onPostureChangeRef.current = onPostureChange;
     onHubGrottoPostureChangeRef.current = onHubGrottoPostureChange;
+    onOpenCandleWallRef.current = onOpenCandleWall;
+    onOpenLuaMachZoneRef.current = onOpenLuaMachZone;
     onSceneReadyRef.current = onSceneReady;
     joystickRefHolder.current = joystickInputRef;
   }, [
     onNearbyPortalChange,
     onInLaVangZoneChange,
+    onLuaMachAreaChange,
     onEnterPortal,
     onPostureChange,
     onHubGrottoPostureChange,
+    onOpenCandleWall,
+    onOpenLuaMachZone,
     onSceneReady,
     joystickInputRef,
   ]);
@@ -362,7 +380,16 @@ export function SceneCanvas({
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.touchAction = 'none';
+    canvas.style.userSelect = 'none';
+    (canvas.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect = 'none';
     container.appendChild(canvas);
+
+    // Block native iOS Safari gesture pinch-zoom & long-press menus so multi-touch never freezes WebGL
+    const preventNativeGesture = (e: Event) => e.preventDefault();
+    canvas.addEventListener('gesturestart', preventNativeGesture, { passive: false });
+    canvas.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+    canvas.addEventListener('gestureend', preventNativeGesture, { passive: false });
+    canvas.addEventListener('contextmenu', preventNativeGesture);
 
     const handleContextLost = (e: Event) => e.preventDefault();
     const handleContextRestored = () => setWebglError(false);
@@ -454,15 +481,10 @@ export function SceneCanvas({
     let lastReportedHubGrottoPosture: ChurchPosture | null = null;
     let lastReportedHubBenchZone: 'lavang' | 'garden' | null = null;
     let lastInLaVangZone = false;
+    let lastLuaMachArea: LuaMachNearbyArea = null;
     let currentMoveSpeed = 0;
 
-    // Precompute world center of the slightly raised Đài Đức Mẹ esplanade (y = 0.12m, R = 9.4m)
-    const laVangPlazaCenterX = LA_VANG_POS.x + Math.sin(LA_VANG_YAW) * 1.8;
-    const laVangPlazaCenterZ = LA_VANG_POS.z + Math.cos(LA_VANG_YAW) * 1.8;
-    const getHubGroundY = (x: number, z: number): number => {
-      const d = Math.hypot(x - laVangPlazaCenterX, z - laVangPlazaCenterZ);
-      return d <= 9.45 ? 0.12 : 0;
-    };
+    const getHubGroundY = (x: number, z: number): number => hub.getGroundY(x, z);
 
     const reportHubGrottoPosture = (
       val: ChurchPosture | null,
@@ -567,18 +589,49 @@ export function SceneCanvas({
         pendingHubGrottoSeat = { seatIndex: nearestIdx, posture: 'sit' };
         selfAvatarHandle.setPosture('stand');
         reportHubGrottoPosture(null, null);
-        selfWalkTarget.copy(seat.sitPosition);
+        // Walk to standPosition (clear in front of bench collider), then smoothly sit!
+        selfWalkTarget.copy(seat.standPosition);
         hasWalkTarget = true;
         walkMarker.position.set(
-          seat.sitPosition.x,
-          seat.sitPosition.y + 0.05,
-          seat.sitPosition.z
+          seat.standPosition.x,
+          getHubGroundY(seat.standPosition.x, seat.standPosition.z) + 0.05,
+          seat.standPosition.z
         );
         walkMarker.visible = true;
       } else {
         pendingHubGrottoSeat = null;
         placeAtHubGrottoSeat(nearestIdx, 'sit');
       }
+    };
+
+    // Zero-GC reusable oriented-box (OBB) collision resolver for benches, church pews & walls
+    const _obbPt = { x: 0, z: 0 };
+    const pushOutOfBox = (box: BoxObstacle, playerRadius: number): boolean => {
+      const dx = _obbPt.x - box.x;
+      const dz = _obbPt.z - box.z;
+      const cos = box.yaw === 0 ? 1 : Math.cos(box.yaw);
+      const sin = box.yaw === 0 ? 0 : Math.sin(box.yaw);
+      // Transform into box local coordinates
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const limX = box.halfW + playerRadius;
+      const limZ = box.halfD + playerRadius;
+      if (Math.abs(lx) < limX && Math.abs(lz) < limZ) {
+        const penX = limX - Math.abs(lx);
+        const penZ = limZ - Math.abs(lz);
+        let nlx = lx;
+        let nlz = lz;
+        if (penX < penZ) {
+          nlx = lx >= 0 ? limX + 0.01 : -(limX + 0.01);
+        } else {
+          nlz = lz >= 0 ? limZ + 0.01 : -(limZ + 0.01);
+        }
+        // Transform back to world coordinates
+        _obbPt.x = box.x + nlx * cos + nlz * sin;
+        _obbPt.z = box.z - nlx * sin + nlz * cos;
+        return true;
+      }
+      return false;
     };
 
     const resolveHubPosition = (
@@ -590,7 +643,8 @@ export function SceneCanvas({
       let rx = THREE.MathUtils.clamp(x, hub.walkBounds.minX, hub.walkBounds.maxX);
       let rz = THREE.MathUtils.clamp(z, hub.walkBounds.minZ, hub.walkBounds.maxZ);
       let hitPond = false;
-      for (let pass = 0; pass < 2; pass++) {
+      const playerRadius = 0.28;
+      for (let pass = 0; pass < 3; pass++) {
         for (const obs of hub.obstacles) {
           const dx = rx - obs.x;
           const dz = rz - obs.z;
@@ -616,10 +670,32 @@ export function SceneCanvas({
             rz = obs.z + nz * safeR;
           }
         }
+        _obbPt.x = rx;
+        _obbPt.z = rz;
+        for (const box of hub.boxObstacles) {
+          pushOutOfBox(box, playerRadius);
+        }
+        rx = _obbPt.x;
+        rz = _obbPt.z;
       }
       rx = THREE.MathUtils.clamp(rx, hub.walkBounds.minX, hub.walkBounds.maxX);
       rz = THREE.MathUtils.clamp(rz, hub.walkBounds.minZ, hub.walkBounds.maxZ);
       return { x: rx, z: rz, hitPond };
+    };
+
+    const resolveSoloChurchPosition = (x: number, z: number): { x: number; z: number } => {
+      const b = soloChurch.walkBounds;
+      _obbPt.x = THREE.MathUtils.clamp(x, b.minX, b.maxX);
+      _obbPt.z = THREE.MathUtils.clamp(z, b.minZ, b.maxZ);
+      const playerRadius = 0.25;
+      for (let pass = 0; pass < 2; pass++) {
+        for (const box of soloChurch.obstacles) {
+          pushOutOfBox(box, playerRadius);
+        }
+      }
+      _obbPt.x = THREE.MathUtils.clamp(_obbPt.x, b.minX, b.maxX);
+      _obbPt.z = THREE.MathUtils.clamp(_obbPt.z, b.minZ, b.maxZ);
+      return { x: _obbPt.x, z: _obbPt.z };
     };
     let lastNearbyPortal: HubPortalId | null = null;
     let portalTriggeredLock = false;
@@ -697,6 +773,10 @@ export function SceneCanvas({
           if (lastInLaVangZone) {
             lastInLaVangZone = false;
             onInLaVangZoneChangeRef.current?.(false);
+          }
+          if (lastLuaMachArea !== null) {
+            lastLuaMachArea = null;
+            onLuaMachAreaChangeRef.current?.(null);
           }
         }
         return;
@@ -934,9 +1014,10 @@ export function SceneCanvas({
         pendingPewSeat = { seatIndex: nearestIdx, posture: 'sit' };
         selfAvatarHandle.setPosture('stand');
         reportPosture('stand');
-        selfWalkTarget.copy(seat.sitPosition);
+        // Walk to standPosition (clear ahead of the pew collider), then sit cleanly!
+        selfWalkTarget.copy(seat.standPosition);
         hasWalkTarget = true;
-        walkMarker.position.set(seat.sitPosition.x, 0.04, seat.sitPosition.z);
+        walkMarker.position.set(seat.standPosition.x, 0.04, seat.standPosition.z);
         walkMarker.visible = true;
       } else {
         pendingPewSeat = null;
@@ -1275,7 +1356,7 @@ export function SceneCanvas({
       }
     };
 
-    walkToPortalFnRef.current = (portalId: HubPortalId | 'la_vang') => {
+    walkToPortalFnRef.current = (portalId: HubPortalId | 'la_vang' | 'lua_mach') => {
       if (!selfAvatarHandle) return;
       pendingHubGrottoSeat = null;
       if (activeHubGrottoSeat !== null || selfAvatarHandle.getPosture() !== 'stand') {
@@ -1285,6 +1366,14 @@ export function SceneCanvas({
       }
       if (portalId === 'la_vang') {
         const dest = hub.laVangWalkTarget;
+        selfWalkTarget.copy(dest);
+        hasWalkTarget = true;
+        walkMarker.position.set(dest.x, getHubGroundY(dest.x, dest.z) + 0.06, dest.z);
+        walkMarker.visible = true;
+        return;
+      }
+      if (portalId === 'lua_mach') {
+        const dest = hub.luaMachWalkTarget;
         selfWalkTarget.copy(dest);
         hasWalkTarget = true;
         walkMarker.position.set(dest.x, getHubGroundY(dest.x, dest.z) + 0.06, dest.z);
@@ -1338,10 +1427,58 @@ export function SceneCanvas({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Click/Tap-to-Walk with multi-touch pinch guard so 2-finger zooming never triggers accidental walking
+    // Click/Tap-to-Walk with multi-touch pinch guard & mobile OS gesture-cancel recovery
     const downPos = { x: 0, y: 0, time: 0 };
     const activePointerIds = new Set<number>();
     let hadMultiTouch = false;
+
+    let isFlushingOrphans = false;
+    const flushOrphanedOrbitPointers = () => {
+      if (isFlushingOrphans || activePointerIds.size === 0) return;
+      isFlushingOrphans = true;
+      const orphans = Array.from(activePointerIds);
+      activePointerIds.clear();
+      hadMultiTouch = false;
+      fppDragPointerId = null;
+      for (const pid of orphans) {
+        try {
+          canvas.dispatchEvent(
+            new PointerEvent('pointercancel', {
+              pointerId: pid,
+              pointerType: 'touch',
+              bubbles: true,
+            })
+          );
+        } catch {
+          // Fallback for browsers that disallow synthetic PointerEvent construction
+        }
+      }
+      isFlushingOrphans = false;
+    };
+
+    const resetMobileTouchState = () => {
+      flushOrphanedOrbitPointers();
+      activePointerIds.clear();
+      hadMultiTouch = false;
+      fppDragPointerId = null;
+      pressedKeys.clear();
+      if (cameraPerspectiveRef.current !== 'fpp' && controls.enabled) {
+        controls.enabled = false;
+        controls.enabled = true;
+      }
+    };
+
+    const onCanvasTouchEnd = (e: TouchEvent) => {
+      // If ZERO fingers remain on the 3D canvas, schedule a microtask check to flush any
+      // pointerId that iOS Safari / Android Chrome failed to deliver pointerup for!
+      if (e.targetTouches.length === 0 && activePointerIds.size > 0) {
+        window.setTimeout(() => {
+          if (!disposed && activePointerIds.size > 0) {
+            flushOrphanedOrbitPointers();
+          }
+        }, 60);
+      }
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       activePointerIds.add(e.pointerId);
@@ -1380,16 +1517,36 @@ export function SceneCanvas({
     const onPointerCancel = (e: PointerEvent) => {
       activePointerIds.delete(e.pointerId);
       if (fppDragPointerId === e.pointerId) fppDragPointerId = null;
+      if (activePointerIds.size === 0) {
+        hadMultiTouch = false;
+        // Flush any stuck pinch/rotate state in OrbitControls when OS interrupts a touch gesture
+        if (cameraPerspectiveRef.current !== 'fpp' && controls.enabled) {
+          controls.enabled = false;
+          controls.enabled = true;
+        }
+      }
+    };
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (activePointerIds.has(e.pointerId)) {
+        activePointerIds.delete(e.pointerId);
+      }
+      if (fppDragPointerId === e.pointerId) fppDragPointerId = null;
       if (activePointerIds.size === 0) hadMultiTouch = false;
     };
     const onPointerUp = (e: PointerEvent) => {
+      const wasTracked = activePointerIds.has(e.pointerId);
       activePointerIds.delete(e.pointerId);
       if (fppDragPointerId === e.pointerId) fppDragPointerId = null;
+      if (!wasTracked) return;
       if (hadMultiTouch) {
         if (activePointerIds.size === 0) hadMultiTouch = false;
         return;
       }
       if (pausedRef.current || !enteredRef.current || !selfAvatarHandle) return;
+      // Ignore quick camera-finger taps while the thumb joystick is actively being pushed
+      const activeJoy = joystickRefHolder.current?.current;
+      if (activeJoy && Math.hypot(activeJoy.x, activeJoy.y) > 0.14) return;
+
       const elapsedTap = performance.now() - downPos.time;
       const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       const tapThreshold = e.pointerType === 'touch' ? 14 : 6;
@@ -1401,7 +1558,14 @@ export function SceneCanvas({
       _raycaster.setFromCamera(_pointerNdc, camera);
 
       if (modeRef.current === 'hub') {
-        // 1. Check click on Thánh Địa La Vang & scenic granite stone benches!
+        // 0. Check click on the votive candle racks at Đài Đức Mẹ -> open community 7-day prayer wall!
+        const candleHits = _raycaster.intersectObjects(hub.clickableLaVangCandles, false);
+        if (candleHits.length > 0) {
+          onOpenCandleWallRef.current?.();
+          return;
+        }
+
+        // 1. Check click on Đài Đức Mẹ & scenic granite stone benches!
         const benchHits = _raycaster.intersectObjects(hub.clickableGrottoBenches, false);
         if (benchHits.length > 0) {
           const hit = benchHits[0];
@@ -1426,17 +1590,21 @@ export function SceneCanvas({
                 targetSeat.sitPosition.z - cur.z
               );
               facePondOnArrive = false;
-              if (dCur > 1.25) {
+              if (dCur > 1.35) {
+                if (activeHubGrottoSeat !== null) {
+                  const prevSeat = hub.grottoSeats[activeHubGrottoSeat];
+                  if (prevSeat) selfAvatarHandle.group.position.copy(prevSeat.standPosition);
+                }
                 activeHubGrottoSeat = null;
                 pendingHubGrottoSeat = { seatIndex: bestSeatIdx, posture: 'sit' };
                 selfAvatarHandle.setPosture('stand');
                 reportHubGrottoPosture(null, null);
-                selfWalkTarget.copy(targetSeat.sitPosition);
+                selfWalkTarget.copy(targetSeat.standPosition);
                 hasWalkTarget = true;
                 walkMarker.position.set(
-                  targetSeat.sitPosition.x,
-                  targetSeat.sitPosition.y + 0.05,
-                  targetSeat.sitPosition.z
+                  targetSeat.standPosition.x,
+                  getHubGroundY(targetSeat.standPosition.x, targetSeat.standPosition.z) + 0.05,
+                  targetSeat.standPosition.z
                 );
                 walkMarker.visible = true;
               } else {
@@ -1445,6 +1613,16 @@ export function SceneCanvas({
               }
               return;
             }
+          }
+        }
+
+        // 1b. Khu Lúa Mạch interactive stations only open when the player is ALREADY inside the pavilion
+        if (lastLuaMachArea !== null) {
+          const luaMachHits = _raycaster.intersectObjects(hub.clickableLuaMachTargets, false);
+          if (luaMachHits.length > 0) {
+            const tab = (luaMachHits[0].object.userData.luaMachTab as LuaMachInteractTab | undefined) ?? 'trophies';
+            onOpenLuaMachZoneRef.current?.(tab);
+            return;
           }
         }
 
@@ -1461,6 +1639,10 @@ export function SceneCanvas({
         // 3. Otherwise click ground to walk naturally (keeping user's exact camera zoom & angle)
         _floorPlane.constant = -hub.walkBounds.floorY;
         if (_raycaster.ray.intersectPlane(_floorPlane, _hitPoint)) {
+          if (activeHubGrottoSeat !== null) {
+            const prevSeat = hub.grottoSeats[activeHubGrottoSeat];
+            if (prevSeat) selfAvatarHandle.group.position.copy(prevSeat.standPosition);
+          }
           const cur = selfAvatarHandle.group.position;
           const resolved = resolveHubPosition(_hitPoint.x, _hitPoint.z, cur.x, cur.z);
           pendingHubGrottoSeat = null;
@@ -1500,20 +1682,25 @@ export function SceneCanvas({
           if (typeof chosenIdx === 'number') {
             const targetPosture =
               churchPostureRef.current === 'kneel' && activePewSeat !== null ? 'kneel' : 'sit';
+            const seat = soloChurch.seats[chosenIdx];
             const seatPos = getSeatPosForPosture(chosenIdx, targetPosture);
             const curPos = selfAvatarHandle.group.position;
             const distToSeat = Math.hypot(seatPos.x - curPos.x, seatPos.z - curPos.z);
 
-            if (distToSeat > 1.25) {
-              // Walk naturally like a human over to the chosen pew seat, then sit/kneel!
+            if (distToSeat > 1.25 && seat) {
+              // Step cleanly out of current pew if currently seated, then walk to chosen pew's standPosition
+              if (activePewSeat !== null) {
+                const prevSeat = soloChurch.seats[activePewSeat];
+                if (prevSeat) selfAvatarHandle.group.position.copy(prevSeat.standPosition);
+              }
               activeSeatIndex = chosenIdx;
               activePewSeat = null;
               pendingPewSeat = { seatIndex: chosenIdx, posture: targetPosture };
               selfAvatarHandle.setPosture('stand');
               reportPosture('stand');
-              selfWalkTarget.copy(seatPos);
+              selfWalkTarget.copy(seat.standPosition);
               hasWalkTarget = true;
-              walkMarker.position.set(seatPos.x, 0.04, seatPos.z);
+              walkMarker.position.set(seat.standPosition.x, 0.04, seat.standPosition.z);
               walkMarker.visible = true;
             } else {
               pendingPewSeat = null;
@@ -1526,15 +1713,18 @@ export function SceneCanvas({
         const bounds = soloChurch.walkBounds;
         _floorPlane.constant = -bounds.floorY;
         if (_raycaster.ray.intersectPlane(_floorPlane, _hitPoint)) {
-          const tx = THREE.MathUtils.clamp(_hitPoint.x, bounds.minX, bounds.maxX);
-          const tz = THREE.MathUtils.clamp(_hitPoint.z, bounds.minZ, bounds.maxZ);
+          if (activePewSeat !== null) {
+            const prevSeat = soloChurch.seats[activePewSeat];
+            if (prevSeat) selfAvatarHandle.group.position.copy(prevSeat.standPosition);
+          }
+          const resolved = resolveSoloChurchPosition(_hitPoint.x, _hitPoint.z);
           pendingPewSeat = null;
           activePewSeat = null;
           selfAvatarHandle.setPosture('stand');
           reportPosture('stand');
-          selfWalkTarget.set(tx, bounds.floorY, tz);
+          selfWalkTarget.set(resolved.x, bounds.floorY, resolved.z);
           hasWalkTarget = true;
-          walkMarker.position.set(tx, bounds.floorY + 0.04, tz);
+          walkMarker.position.set(resolved.x, bounds.floorY + 0.04, resolved.z);
           walkMarker.visible = true;
         }
         return;
@@ -1555,6 +1745,11 @@ export function SceneCanvas({
     canvas.addEventListener('pointermove', onCanvasPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('touchend', onCanvasTouchEnd, { passive: true });
+    canvas.addEventListener('touchcancel', resetMobileTouchState, { passive: true });
+    window.addEventListener('pointerup', onWindowPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerCancel, { passive: true });
+    window.addEventListener('blur', resetMobileTouchState);
 
     const spawnUserCandle = (withOrb = true, targetId?: SanctuaryId) => {
       if (!targetId && modeRef.current === 'hub') {
@@ -1654,7 +1849,9 @@ export function SceneCanvas({
 
     const onVisibilityChange = () => {
       tabHidden = document.hidden;
-      if (!tabHidden) {
+      if (tabHidden) {
+        resetMobileTouchState();
+      } else {
         clock.getDelta(); // Reset delta jump after mobile tab resume
       }
     };
@@ -1756,6 +1953,14 @@ export function SceneCanvas({
           pendingHubGrottoSeat = null;
           facePondOnArrive = false;
           if (selfAvatarHandle.getPosture() !== 'stand') {
+            // Step cleanly out in front of pew/stone bench collider before starting to walk
+            if (currentMode === 'solo_church' && activePewSeat !== null) {
+              const exitSeat = soloChurch.seats[activePewSeat];
+              if (exitSeat) pos.copy(exitSeat.standPosition);
+            } else if (currentMode === 'hub' && activeHubGrottoSeat !== null) {
+              const exitSeat = hub.grottoSeats[activeHubGrottoSeat];
+              if (exitSeat) pos.copy(exitSeat.standPosition);
+            }
             selfAvatarHandle.setPosture('stand');
             if (currentMode === 'solo_church') {
               activePewSeat = null;
@@ -1774,7 +1979,11 @@ export function SceneCanvas({
           } else {
             camera.getWorldDirection(_camForward);
             _camForward.y = 0;
-            _camForward.normalize();
+            if (_camForward.lengthSq() < 1e-5) {
+              _camForward.set(0, 0, -1);
+            } else {
+              _camForward.normalize();
+            }
             _camRight.crossVectors(_camForward, _upAxis).normalize();
           }
 
@@ -1802,6 +2011,10 @@ export function SceneCanvas({
               const safe = resolveHubPosition(nextX, nextZ, prevX, prevZ);
               nextX = safe.x;
               nextZ = safe.z;
+            } else if (currentMode === 'solo_church') {
+              const safe = resolveSoloChurchPosition(nextX, nextZ);
+              nextX = safe.x;
+              nextZ = safe.z;
             }
             pos.x = nextX;
             pos.z = nextZ;
@@ -1821,7 +2034,7 @@ export function SceneCanvas({
           const dx = selfWalkTarget.x - pos.x;
           const dz = selfWalkTarget.z - pos.z;
           const distSq = dx * dx + dz * dz;
-          if (distSq > 0.04) {
+          if (distSq > 0.05) {
             const dist = Math.sqrt(distSq);
             // Natural human deceleration curve as character approaches destination
             targetSpeed = dist < 1.1 ? maxWalkSpeed * Math.max(0.35, dist / 1.1) : maxWalkSpeed;
@@ -1855,21 +2068,60 @@ export function SceneCanvas({
                 nextX = safe.x;
                 nextZ = safe.z;
               }
+            } else if (currentMode === 'solo_church') {
+              const safe = resolveSoloChurchPosition(nextX, nextZ);
+              nextX = safe.x;
+              nextZ = safe.z;
             }
 
             const movedX = nextX - prevX;
             const movedZ = nextZ - prevZ;
+            const movedDist = Math.hypot(movedX, movedZ);
             pos.x = nextX;
             pos.z = nextZ;
+
+            // If click-walking toward a bench/pew and stopped right beside it by its collider, sit cleanly!
+            if (movedDist < step * 0.12) {
+              if (currentMode === 'hub' && pendingHubGrottoSeat) {
+                const s = hub.grottoSeats[pendingHubGrottoSeat.seatIndex];
+                if (s && Math.hypot(s.sitPosition.x - pos.x, s.sitPosition.z - pos.z) < 1.35) {
+                  const arrive = pendingHubGrottoSeat;
+                  pendingHubGrottoSeat = null;
+                  hasWalkTarget = false;
+                  walkMarker.visible = false;
+                  currentMoveSpeed = 0;
+                  placeAtHubGrottoSeat(arrive.seatIndex, arrive.posture);
+                } else {
+                  hasWalkTarget = false;
+                  walkMarker.visible = false;
+                  pendingHubGrottoSeat = null;
+                }
+              } else if (currentMode === 'solo_church' && pendingPewSeat) {
+                const s = soloChurch.seats[pendingPewSeat.seatIndex];
+                if (s && Math.hypot(s.sitPosition.x - pos.x, s.sitPosition.z - pos.z) < 1.35) {
+                  const arrive = pendingPewSeat;
+                  pendingPewSeat = null;
+                  hasWalkTarget = false;
+                  walkMarker.visible = false;
+                  currentMoveSpeed = 0;
+                  placeAtPewWithPosture(arrive.seatIndex, arrive.posture);
+                } else {
+                  hasWalkTarget = false;
+                  walkMarker.visible = false;
+                  pendingPewSeat = null;
+                }
+              }
+            }
+
             const desiredYaw =
-              Math.hypot(movedX, movedZ) > 0.001 ? Math.atan2(movedX, movedZ) : Math.atan2(dx, dz);
+              movedDist > 0.001 ? Math.atan2(movedX, movedZ) : Math.atan2(dx, dz);
             selfAvatarHandle.group.rotation.y = dampAngle(
               selfAvatarHandle.group.rotation.y,
               desiredYaw,
               9.5,
               delta
             );
-            isWalking = true;
+            isWalking = movedDist > 0.0005;
             walkMarker.scale.setScalar(0.92 + Math.sin(elapsed * 5.2) * 0.12);
           } else {
             hasWalkTarget = false;
@@ -1949,7 +2201,7 @@ export function SceneCanvas({
           }
         }
 
-        // Hub Portal Proximity & Thánh Địa La Vang Zone Detection
+        // Hub Portal Proximity, Đài Đức Mẹ & Khu Lúa Mạch Zone Detection
         if (currentMode === 'hub' && enteredRef.current) {
           const distLaVang = Math.hypot(
             pos.x - hub.laVangZone.center.x,
@@ -1959,6 +2211,12 @@ export function SceneCanvas({
           if (inLaVang !== lastInLaVangZone) {
             lastInLaVangZone = inLaVang;
             onInLaVangZoneChangeRef.current?.(inLaVang);
+          }
+
+          const nextLuaMachArea = hub.getLuaMachArea(pos.x, pos.z);
+          if (nextLuaMachArea !== lastLuaMachArea) {
+            lastLuaMachArea = nextLuaMachArea;
+            onLuaMachAreaChangeRef.current?.(nextLuaMachArea);
           }
 
           if (!portalTriggeredLock) {
@@ -2067,6 +2325,23 @@ export function SceneCanvas({
         }
 
         controls.update();
+
+        // Fail-safe recovery if simultaneous mobile pinch-zoom + walking ever yields NaN or zero-distance lock
+        const camInvalid =
+          !Number.isFinite(camera.position.x) ||
+          !Number.isFinite(camera.position.y) ||
+          !Number.isFinite(camera.position.z) ||
+          !Number.isFinite(controls.target.x) ||
+          !Number.isFinite(controls.target.y) ||
+          !Number.isFinite(controls.target.z) ||
+          camera.position.distanceToSquared(controls.target) < 0.08;
+        if (camInvalid && (currentMode === 'hub' || currentMode === 'solo_church')) {
+          const safeYaw = selfAvatarHandle?.group.rotation.y ?? hub.spawnYaw;
+          computePubgTppPose(tppTargetPos, tppTargetLook, safeYaw);
+          camera.position.copy(tppTargetPos);
+          controls.target.copy(tppTargetLook);
+          controls.update();
+        }
       }
 
       // Safety interior clamp in Solo Church so camera never clips outside the cathedral walls
@@ -2102,6 +2377,9 @@ export function SceneCanvas({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', resetMobileTouchState);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       window.removeEventListener('keydown', onKeyDown);
@@ -2111,6 +2389,12 @@ export function SceneCanvas({
       canvas.removeEventListener('pointermove', onCanvasPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
+      canvas.removeEventListener('touchend', onCanvasTouchEnd);
+      canvas.removeEventListener('touchcancel', resetMobileTouchState);
+      canvas.removeEventListener('gesturestart', preventNativeGesture);
+      canvas.removeEventListener('gesturechange', preventNativeGesture);
+      canvas.removeEventListener('gestureend', preventNativeGesture);
+      canvas.removeEventListener('contextmenu', preventNativeGesture);
       controls.removeEventListener('start', onControlStart);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -2151,7 +2435,7 @@ export function SceneCanvas({
     <>
       <div
         ref={mountRef}
-        className="fixed inset-0 w-full h-full z-0 cursor-pointer"
+        className="fixed inset-0 w-full h-full z-0 cursor-pointer touch-none select-none"
         aria-label="Không gian 3D Lúa Mạch Land"
       />
       {cameraPerspective === 'fpp' && entered && !paused && (

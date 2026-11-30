@@ -10,17 +10,31 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import {
+  auth,
   BOOTSTRAP_ADMIN_EMAIL,
   db,
   handleFirestoreError,
   OperationType,
 } from './config';
+import {
+  CANDLE_INTENTION_COST,
+  getDailyRewardCoinsForDay,
+  getMilestoneForDay,
+  getVietnamDateKey,
+  getVietnamYesterdayKey,
+  INTENTION_TTL_MS,
+  POKER_CHIPS_PER_COIN,
+  type BeerVoucherOption,
+  type CommemorativeMedalStyle,
+} from '../data/currency';
 import type { SanctuaryId } from '../data/prayers';
+import { POKER_ROOMS } from '../data/pokerRooms';
 import {
   BIG_BLIND,
   computePotSlices,
@@ -131,6 +145,7 @@ export interface FirestoreIntentionDoc {
   sanctuaryId: SanctuaryId;
   visibility: 'public';
   createdAt?: Timestamp;
+  createdAtMs: number;
 }
 
 export interface PokerWalletDoc {
@@ -140,6 +155,52 @@ export interface PokerWalletDoc {
   totalAdminGranted: number;
   chipRequestPending: boolean;
   visibility: 'public';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface GameWalletDoc {
+  uid: string;
+  characterName: string;
+  coins: number;
+  totalAdminTopUp: number;
+  topUpRequestPending: boolean;
+  pendingPackageId: string;
+  pendingTopUpNote: string;
+  visibility: 'public';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type VoucherRedemptionStatus = 'pending' | 'delivered' | 'refunded';
+
+export interface VoucherRedemptionDoc {
+  id: string;
+  uid: string;
+  characterName: string;
+  voucherId: string;
+  voucherTitle: string;
+  voucherCode: string;
+  vndValue: number;
+  costCoins: number;
+  contactNote: string;
+  adminNote: string;
+  status: VoucherRedemptionStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  createdAtMs: number;
+}
+
+export interface CommemorativeAwardDoc {
+  id: string;
+  title: string;
+  eventName: string;
+  seasonLabel: string;
+  recipientName: string;
+  description: string;
+  medalStyle: CommemorativeMedalStyle;
+  visibility: 'public';
+  createdBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -373,6 +434,8 @@ export async function deletePrayerSchedule(scheduleId: string): Promise<void> {
   }
 }
 
+const expiredIntentionPurgeAttempted = new Set<string>();
+
 export function subscribeCommunityIntentions(
   onChange: (intentions: FirestoreIntentionDoc[]) => void
 ): Unsubscribe {
@@ -381,18 +444,35 @@ export function subscribeCommunityIntentions(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list = snapshot.docs
-        .map((d) => ({
+      const nowMs = Date.now();
+      const activeList: FirestoreIntentionDoc[] = [];
+
+      for (const d of snapshot.docs) {
+        const raw = d.data() as Omit<FirestoreIntentionDoc, 'id' | 'createdAtMs'>;
+        const rawMs = raw.createdAt?.toMillis?.();
+        const createdAtMs = typeof rawMs === 'number' && rawMs > 0 ? rawMs : nowMs;
+        const isExpired = typeof rawMs === 'number' && rawMs > 0 && nowMs - rawMs > INTENTION_TTL_MS;
+
+        if (isExpired) {
+          // Lazily purge expired (> 7 days) intentions from Firestore when a verified user is signed in
+          if (auth.currentUser && !expiredIntentionPurgeAttempted.has(d.id)) {
+            expiredIntentionPurgeAttempted.add(d.id);
+            void deleteDoc(doc(db, 'intentions', d.id)).catch(() => {
+              // ignore concurrent or permission cleanup errors
+            });
+          }
+          continue;
+        }
+
+        activeList.push({
           id: d.id,
-          ...(d.data() as Omit<FirestoreIntentionDoc, 'id'>),
-        }))
-        .sort((a, b) => {
-          const at = a.createdAt?.toMillis?.() ?? 0;
-          const bt = b.createdAt?.toMillis?.() ?? 0;
-          return bt - at;
-        })
-        .slice(0, 30);
-      onChange(list);
+          ...raw,
+          createdAtMs,
+        });
+      }
+
+      activeList.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onChange(activeList.slice(0, 100));
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);
@@ -400,25 +480,52 @@ export function subscribeCommunityIntentions(
   );
 }
 
-export async function createCommunityIntention(
+export async function createPaidCommunityIntention(
   uid: string,
   characterName: string,
   text: string,
   sanctuaryId: SanctuaryId
-): Promise<void> {
+): Promise<{ newCoins: number }> {
+  const cleanText = clampString(text, 180);
+  if (cleanText.length < 2) {
+    throw new Error('Lời cầu nguyện cần tối thiểu 2 ký tự.');
+  }
+
+  const walletRef = doc(db, 'game_wallets', uid);
+  const walletSnap = await getDoc(walletRef);
+  const currentCoins = walletSnap.exists()
+    ? Math.max(0, Math.floor((walletSnap.data() as GameWalletDoc).coins || 0))
+    : 0;
+
+  if (currentCoins < CANDLE_INTENTION_COST) {
+    throw new Error('INSUFFICIENT_COINS');
+  }
+
+  const nextCoins = currentCoins - CANDLE_INTENTION_COST;
   const intentionId = `int_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const path = `intentions/${intentionId}`;
+  const intentionRef = doc(db, 'intentions', intentionId);
+  const cleanName = clampString(characterName, 40) || 'Người hành hương';
+
   try {
-    await setDoc(doc(db, 'intentions', intentionId), {
+    const batch = writeBatch(db);
+    batch.update(walletRef, {
+      characterName: cleanName,
+      coins: nextCoins,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(intentionRef, {
       uid,
-      characterName: clampString(characterName, 40) || 'Người hành hương',
-      text: clampString(text, 180),
+      characterName: cleanName,
+      text: cleanText,
       sanctuaryId,
       visibility: 'public',
       createdAt: serverTimestamp(),
     });
+    await batch.commit();
+    return { newCoins: nextCoins };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.WRITE, `intentions/${intentionId}`);
+    throw error;
   }
 }
 
@@ -629,7 +736,7 @@ export async function updateOwnPokerWalletChips(
   nextChips: number
 ): Promise<void> {
   const path = `poker_wallets/${uid}`;
-  const cleanChips = Math.max(0, Math.min(10000000, Math.floor(nextChips)));
+  const cleanChips = Math.max(0, Math.min(100000000, Math.floor(nextChips)));
   try {
     await updateDoc(doc(db, 'poker_wallets', uid), {
       characterName: clampString(characterName, 40) || 'Người chơi',
@@ -650,7 +757,7 @@ export async function adminGrantPokerChips(
   const path = `poker_wallets/${targetUid}`;
   const ref = doc(db, 'poker_wallets', targetUid);
   const cleanName = clampString(characterName, 40) || 'Người chơi';
-  const safeAmount = Math.max(0, Math.min(10000000, Math.floor(amount)));
+  const safeAmount = Math.max(0, Math.min(100000000, Math.floor(amount)));
 
   try {
     const snap = await getDoc(ref);
@@ -670,12 +777,12 @@ export async function adminGrantPokerChips(
       const nextChips =
         mode === 'set'
           ? safeAmount
-          : Math.min(10000000, Math.max(0, prev.chips + safeAmount));
+          : Math.min(100000000, Math.max(0, prev.chips + safeAmount));
       const added = mode === 'set' ? Math.max(0, safeAmount - prev.chips) : safeAmount;
       await updateDoc(ref, {
         characterName: cleanName,
         chips: nextChips,
-        totalAdminGranted: Math.min(100000000, (prev.totalAdminGranted || 0) + added),
+        totalAdminGranted: Math.min(1000000000, (prev.totalAdminGranted || 0) + added),
         chipRequestPending: false,
         updatedAt: serverTimestamp(),
       });
@@ -717,22 +824,29 @@ export function subscribePokerTable(
   onChange: (state: PokerGameState, existsInCloud: boolean) => void
 ): Unsubscribe {
   const path = `poker_tables/${roomId}`;
+  const roomCfg = POKER_ROOMS.find((r) => r.id === roomId);
+  const cfgSB = roomCfg?.smallBlind ?? SMALL_BLIND;
+  const cfgBB = roomCfg?.bigBlind ?? BIG_BLIND;
+
   return onSnapshot(
     doc(db, 'poker_tables', roomId),
     (snap) => {
       if (!snap.exists()) {
-        onChange(createEmptyPokerTableState(), false);
+        onChange(createEmptyPokerTableState(cfgSB, cfgBB), false);
         return;
       }
       const d = snap.data() as RawPokerTableDoc;
       const seats = Array.isArray(d.seats) && d.seats.length === 10
         ? d.seats
-        : createEmptyPokerTableState().players;
+        : createEmptyPokerTableState(cfgSB, cfgBB).players;
+      const isWaiting = d.phase === 'WAITING';
+      const resolvedSB = isWaiting ? cfgSB : d.smallBlind || cfgSB;
+      const resolvedBB = isWaiting ? cfgBB : d.bigBlind || cfgBB;
       const hydrated: PokerGameState = {
         phase: d.phase,
         handNumber: d.handNumber,
-        smallBlind: d.smallBlind || SMALL_BLIND,
-        bigBlind: d.bigBlind || BIG_BLIND,
+        smallBlind: resolvedSB,
+        bigBlind: resolvedBB,
         players: seats,
         deck: d.deck || [],
         communityCards: d.communityCards || [],
@@ -743,12 +857,15 @@ export function subscribePokerTable(
         bbIndex: d.bbIndex ?? -1,
         activeSeatIndex: d.activeSeatIndex ?? -1,
         currentBet: d.currentBet ?? 0,
-        minRaise: d.minRaise ?? BIG_BLIND,
+        minRaise: isWaiting ? resolvedBB : d.minRaise ?? resolvedBB,
         autoRunout: Boolean(d.autoRunout),
         wonByFold: Boolean(d.wonByFold),
         winners: d.winners || [],
         winningCardIds: d.winningCardIds || [],
-        dealerMessage: d.dealerMessage || '',
+        dealerMessage:
+          isWaiting && seats.every((s) => s.uid === '')
+            ? `Blinds ${resolvedSB.toLocaleString('vi-VN')}/${resolvedBB.toLocaleString('vi-VN')} · Chạm ghế trống để ngồi.`
+            : d.dealerMessage || '',
         actionLog: d.actionLog || [],
       };
       onChange(hydrated, true);
@@ -806,3 +923,623 @@ export async function savePokerTableState(
     handleFirestoreError(error, existsInCloud ? OperationType.UPDATE : OperationType.CREATE, path);
   }
 }
+
+// =========================================================================
+// UNIVERSAL GAME CURRENCY WALLET ("XU LÚA MẠCH") & ATOMIC CHIP EXCHANGE
+// =========================================================================
+
+export async function ensureGameWallet(
+  uid: string,
+  characterName: string
+): Promise<GameWalletDoc> {
+  const path = `game_wallets/${uid}`;
+  const ref = doc(db, 'game_wallets', uid);
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as GameWalletDoc;
+    }
+
+    const payload = {
+      uid,
+      characterName: cleanName,
+      coins: 0,
+      totalAdminTopUp: 0,
+      topUpRequestPending: false,
+      pendingPackageId: '',
+      pendingTopUpNote: '',
+      visibility: 'public' as const,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(ref, payload);
+    return {
+      uid,
+      characterName: cleanName,
+      coins: 0,
+      totalAdminTopUp: 0,
+      topUpRequestPending: false,
+      pendingPackageId: '',
+      pendingTopUpNote: '',
+      visibility: 'public',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export function subscribeGameWallet(
+  uid: string,
+  onChange: (wallet: GameWalletDoc | null) => void
+): Unsubscribe {
+  const path = `game_wallets/${uid}`;
+  return onSnapshot(
+    doc(db, 'game_wallets', uid),
+    (snap) => {
+      onChange(snap.exists() ? (snap.data() as GameWalletDoc) : null);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeAllGameWallets(
+  onChange: (wallets: GameWalletDoc[]) => void
+): Unsubscribe {
+  const path = 'game_wallets';
+  const q = query(collection(db, path), where('visibility', '==', 'public'), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => d.data() as GameWalletDoc)
+        .sort((a, b) => {
+          if (a.topUpRequestPending !== b.topUpRequestPending) {
+            return a.topUpRequestPending ? -1 : 1;
+          }
+          return (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0);
+        });
+      onChange(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function requestCoinTopUpPackage(
+  uid: string,
+  characterName: string,
+  packageId: string,
+  note: string
+): Promise<void> {
+  const path = `game_wallets/${uid}`;
+  const ref = doc(db, 'game_wallets', uid);
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+  const cleanPkgId = clampString(packageId, 40);
+  const cleanNote = clampString(note, 160);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await ensureGameWallet(uid, cleanName);
+    }
+    await updateDoc(ref, {
+      characterName: cleanName,
+      topUpRequestPending: true,
+      pendingPackageId: cleanPkgId,
+      pendingTopUpNote: cleanNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function adminGrantGameCoins(
+  targetUid: string,
+  characterName: string,
+  amount: number,
+  mode: 'add' | 'set' = 'add'
+): Promise<void> {
+  const path = `game_wallets/${targetUid}`;
+  const ref = doc(db, 'game_wallets', targetUid);
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+  const safeAmount = Math.max(0, Math.min(100000000, Math.floor(amount)));
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: targetUid,
+        characterName: cleanName,
+        coins: safeAmount,
+        totalAdminTopUp: safeAmount,
+        topUpRequestPending: false,
+        pendingPackageId: '',
+        pendingTopUpNote: '',
+        visibility: 'public',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const prev = snap.data() as GameWalletDoc;
+      const nextCoins =
+        mode === 'set'
+          ? safeAmount
+          : Math.min(100000000, Math.max(0, (prev.coins || 0) + safeAmount));
+      const added = mode === 'set' ? Math.max(0, safeAmount - (prev.coins || 0)) : safeAmount;
+      await updateDoc(ref, {
+        characterName: cleanName,
+        coins: nextCoins,
+        totalAdminTopUp: Math.min(1000000000, (prev.totalAdminTopUp || 0) + added),
+        topUpRequestPending: false,
+        pendingPackageId: '',
+        pendingTopUpNote: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function exchangeCoinsForPokerChips(
+  uid: string,
+  characterName: string,
+  coinsToSpend: number
+): Promise<{ newCoins: number; newChips: number; gainedChips: number }> {
+  const safeCoins = Math.floor(coinsToSpend);
+  if (!Number.isFinite(safeCoins) || safeCoins <= 0) {
+    throw new Error('Số Xu đổi cần lớn hơn 0.');
+  }
+
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+  const gameWallet = await ensureGameWallet(uid, cleanName);
+  const pokerWallet = await ensurePokerWallet(uid, cleanName);
+
+  const currentCoins = Math.max(0, Math.floor(gameWallet.coins || 0));
+  if (currentCoins < safeCoins) {
+    throw new Error('INSUFFICIENT_COINS');
+  }
+
+  const gainedChips = safeCoins * POKER_CHIPS_PER_COIN;
+  const currentChips = Math.max(0, Math.floor(pokerWallet.chips || 0));
+  const nextChips = currentChips + gainedChips;
+  if (nextChips > 100000000) {
+    throw new Error('Số chip Poker sau khi đổi vượt quá hạn mức tối đa 100.000.000 chip.');
+  }
+
+  const nextCoins = currentCoins - safeCoins;
+  const gameRef = doc(db, 'game_wallets', uid);
+  const pokerRef = doc(db, 'poker_wallets', uid);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(gameRef, {
+      characterName: cleanName,
+      coins: nextCoins,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(pokerRef, {
+      characterName: cleanName,
+      chips: nextChips,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { newCoins: nextCoins, newChips: nextChips, gainedChips };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `game_wallets/${uid}`);
+    throw error;
+  }
+}
+
+export async function exchangePokerChipsForCoins(
+  uid: string,
+  characterName: string,
+  chipsToSpend: number
+): Promise<{ newCoins: number; newChips: number; gainedCoins: number }> {
+  const safeChips = Math.floor(chipsToSpend);
+  if (!Number.isFinite(safeChips) || safeChips <= 0) {
+    throw new Error('Số chip đổi về Xu cần lớn hơn 0.');
+  }
+
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+  const gameWallet = await ensureGameWallet(uid, cleanName);
+  const pokerWallet = await ensurePokerWallet(uid, cleanName);
+
+  const currentChips = Math.max(0, Math.floor(pokerWallet.chips || 0));
+  if (currentChips < safeChips) {
+    throw new Error('INSUFFICIENT_CHIPS');
+  }
+
+  const currentCoins = Math.max(0, Math.floor(gameWallet.coins || 0));
+  const nextCoins = currentCoins + safeChips;
+  if (nextCoins > 100000000) {
+    throw new Error('Số Xu sau khi đổi vượt quá hạn mức tối đa 100.000.000 Xu.');
+  }
+
+  const nextChips = currentChips - safeChips;
+  const gameRef = doc(db, 'game_wallets', uid);
+  const pokerRef = doc(db, 'poker_wallets', uid);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(pokerRef, {
+      characterName: cleanName,
+      chips: nextChips,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(gameRef, {
+      characterName: cleanName,
+      coins: nextCoins,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { newCoins: nextCoins, newChips: nextChips, gainedCoins: safeChips };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `poker_wallets/${uid}`);
+    throw error;
+  }
+}
+
+// =========================================================================
+// KHU LÚA MẠCH: BEER VOUCHER REDEMPTIONS (1:1 VND) & COMMEMORATIVE AWARDS
+// =========================================================================
+
+function generateVoucherCode(prefix: string): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let rand = '';
+  for (let i = 0; i < 4; i++) {
+    rand += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `LM-${prefix}-${rand}`;
+}
+
+export async function redeemBeerVoucher(
+  uid: string,
+  characterName: string,
+  voucher: BeerVoucherOption,
+  contactNote: string
+): Promise<{ redemptionId: string; voucherCode: string; newCoins: number }> {
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+  const cleanContact = clampString(contactNote, 160);
+  const wallet = await ensureGameWallet(uid, cleanName);
+  const currentCoins = Math.max(0, Math.floor(wallet.coins || 0));
+
+  if (currentCoins < voucher.costCoins) {
+    throw new Error('INSUFFICIENT_COINS');
+  }
+
+  const nextCoins = currentCoins - voucher.costCoins;
+  const redemptionId = `vch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const voucherCode = generateVoucherCode(voucher.codePrefix);
+
+  const walletRef = doc(db, 'game_wallets', uid);
+  const redemptionRef = doc(db, 'voucher_redemptions', redemptionId);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(walletRef, {
+      characterName: cleanName,
+      coins: nextCoins,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(redemptionRef, {
+      id: redemptionId,
+      uid,
+      characterName: cleanName,
+      voucherId: voucher.id,
+      voucherTitle: clampString(voucher.titleVi, 80),
+      voucherCode,
+      vndValue: voucher.vndValue,
+      costCoins: voucher.costCoins,
+      contactNote: cleanContact,
+      adminNote: '',
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { redemptionId, voucherCode, newCoins: nextCoins };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `voucher_redemptions/${redemptionId}`);
+    throw error;
+  }
+}
+
+export function subscribeMyVoucherRedemptions(
+  uid: string,
+  onChange: (items: VoucherRedemptionDoc[]) => void
+): Unsubscribe {
+  const path = 'voucher_redemptions';
+  const q = query(collection(db, path), where('uid', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const nowMs = Date.now();
+      const list: VoucherRedemptionDoc[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Omit<VoucherRedemptionDoc, 'createdAtMs'>;
+        const ms = raw.createdAt?.toMillis?.() ?? nowMs;
+        return { ...raw, id: d.id, createdAtMs: ms };
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onChange(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeAllVoucherRedemptions(
+  onChange: (items: VoucherRedemptionDoc[]) => void
+): Unsubscribe {
+  const path = 'voucher_redemptions';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const nowMs = Date.now();
+      const list: VoucherRedemptionDoc[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Omit<VoucherRedemptionDoc, 'createdAtMs'>;
+        const ms = raw.createdAt?.toMillis?.() ?? nowMs;
+        return { ...raw, id: d.id, createdAtMs: ms };
+      });
+      list.sort((a, b) => {
+        if (a.status !== b.status) {
+          if (a.status === 'pending') return -1;
+          if (b.status === 'pending') return 1;
+        }
+        return b.createdAtMs - a.createdAtMs;
+      });
+      onChange(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function adminUpdateVoucherRedemption(
+  redemption: VoucherRedemptionDoc,
+  nextStatus: 'delivered' | 'refunded',
+  adminNote: string
+): Promise<void> {
+  const path = `voucher_redemptions/${redemption.id}`;
+  const redemptionRef = doc(db, 'voucher_redemptions', redemption.id);
+  const cleanAdminNote = clampString(adminNote, 160);
+
+  try {
+    if (nextStatus === 'refunded') {
+      const walletRef = doc(db, 'game_wallets', redemption.uid);
+      const walletSnap = await getDoc(walletRef);
+      const prevCoins = walletSnap.exists()
+        ? Math.max(0, Math.floor((walletSnap.data() as GameWalletDoc).coins || 0))
+        : 0;
+      const batch = writeBatch(db);
+      batch.update(redemptionRef, {
+        status: 'refunded',
+        adminNote: cleanAdminNote || 'Admin đã hủy đơn & hoàn Xu',
+        updatedAt: serverTimestamp(),
+      });
+      if (walletSnap.exists()) {
+        batch.update(walletRef, {
+          coins: Math.min(100000000, prevCoins + redemption.costCoins),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } else {
+      await updateDoc(redemptionRef, {
+        status: 'delivered',
+        adminNote: cleanAdminNote || 'Admin đã xác nhận & trao Voucher Bia',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export function subscribeCommemorativeAwards(
+  onChange: (awards: CommemorativeAwardDoc[]) => void
+): Unsubscribe {
+  const path = 'commemorative_awards';
+  const q = query(collection(db, path), where('visibility', '==', 'public'), limit(40));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<CommemorativeAwardDoc, 'id'>) }))
+        .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+      onChange(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createCommemorativeAward(
+  adminUid: string,
+  input: {
+    title: string;
+    eventName: string;
+    seasonLabel: string;
+    recipientName: string;
+    description: string;
+    medalStyle: CommemorativeMedalStyle;
+  }
+): Promise<string> {
+  const awardId = `awd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `commemorative_awards/${awardId}`;
+  try {
+    await setDoc(doc(db, 'commemorative_awards', awardId), {
+      id: awardId,
+      title: clampString(input.title, 80) || 'Kỷ Niệm Chương Sự Kiện',
+      eventName: clampString(input.eventName, 80) || 'Sự kiện Lúa Mạch Land',
+      seasonLabel: clampString(input.seasonLabel, 40) || 'Mùa 2026',
+      recipientName: clampString(input.recipientName, 60) || 'Thành viên Lúa Mạch',
+      description: clampString(input.description, 240) || 'Kỷ niệm chương vinh danh sự kiện cộng đồng.',
+      medalStyle: input.medalStyle,
+      visibility: 'public',
+      createdBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return awardId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function deleteCommemorativeAward(awardId: string): Promise<void> {
+  const path = `commemorative_awards/${awardId}`;
+  try {
+    await deleteDoc(doc(db, 'commemorative_awards', awardId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+// =========================================================================
+// DAILY CHECK-IN REWARDS (+100 Xu/ngày + Milestones 10 / 30 / 100 ngày)
+// =========================================================================
+
+export interface DailyRewardDoc {
+  uid: string;
+  characterName: string;
+  totalDays: number;
+  currentStreak: number;
+  lastClaimDate: string; // YYYY-MM-DD (Vietnam UTC+7)
+  lastRewardCoins: number;
+  totalEarnedCoins: number;
+  claimedMilestones: number[];
+  lastClaimAt?: Timestamp;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function subscribeDailyReward(
+  uid: string,
+  onChange: (docData: DailyRewardDoc | null) => void
+): Unsubscribe {
+  const path = `daily_rewards/${uid}`;
+  return onSnapshot(
+    doc(db, 'daily_rewards', uid),
+    (snap) => {
+      onChange(snap.exists() ? (snap.data() as DailyRewardDoc) : null);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function claimDailyReward(
+  uid: string,
+  characterName: string
+): Promise<{
+  totalDays: number;
+  currentStreak: number;
+  rewardCoins: number;
+  milestoneDay: number | null;
+  milestoneBadge: string | null;
+  newWalletCoins: number;
+}> {
+  const cleanName = clampString(characterName, 40) || 'Người chơi';
+  const wallet = await ensureGameWallet(uid, cleanName);
+  const dailyRef = doc(db, 'daily_rewards', uid);
+  const walletRef = doc(db, 'game_wallets', uid);
+
+  const now = new Date();
+  const todayKey = getVietnamDateKey(now);
+  const yesterdayKey = getVietnamYesterdayKey(now);
+
+  try {
+    const snap = await getDoc(dailyRef);
+    const prev = snap.exists() ? (snap.data() as DailyRewardDoc) : null;
+
+    if (prev && prev.lastClaimDate === todayKey) {
+      throw new Error('ALREADY_CLAIMED_TODAY');
+    }
+
+    const nextTotalDays = (prev?.totalDays ?? 0) + 1;
+    const nextStreak =
+      prev && prev.lastClaimDate === yesterdayKey ? (prev.currentStreak || 0) + 1 : 1;
+    const rewardCoins = getDailyRewardCoinsForDay(nextTotalDays);
+    const milestone = getMilestoneForDay(nextTotalDays);
+
+    const prevMilestones = Array.isArray(prev?.claimedMilestones) ? prev.claimedMilestones : [];
+    const nextMilestones =
+      milestone && !prevMilestones.includes(milestone.day)
+        ? [...prevMilestones, milestone.day]
+        : prevMilestones;
+
+    const currentCoins = Math.max(0, Math.floor(wallet.coins || 0));
+    const nextWalletCoins = Math.min(100000000, currentCoins + rewardCoins);
+
+    const batch = writeBatch(db);
+    batch.update(walletRef, {
+      characterName: cleanName,
+      coins: nextWalletCoins,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (!prev) {
+      batch.set(dailyRef, {
+        uid,
+        characterName: cleanName,
+        totalDays: 1,
+        currentStreak: 1,
+        lastClaimDate: todayKey,
+        lastRewardCoins: rewardCoins,
+        totalEarnedCoins: rewardCoins,
+        claimedMilestones: [],
+        lastClaimAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(dailyRef, {
+        characterName: cleanName,
+        totalDays: nextTotalDays,
+        currentStreak: nextStreak,
+        lastClaimDate: todayKey,
+        lastRewardCoins: rewardCoins,
+        totalEarnedCoins: Math.min(100000000, (prev.totalEarnedCoins || 0) + rewardCoins),
+        claimedMilestones: nextMilestones,
+        lastClaimAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+    return {
+      totalDays: nextTotalDays,
+      currentStreak: nextStreak,
+      rewardCoins,
+      milestoneDay: milestone?.day ?? null,
+      milestoneBadge: milestone?.badgeTitleVi ?? null,
+      newWalletCoins: nextWalletCoins,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'ALREADY_CLAIMED_TODAY') {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `daily_rewards/${uid}`);
+    throw error;
+  }
+}
+
+

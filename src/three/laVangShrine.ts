@@ -10,16 +10,27 @@ export interface HubStoneSeat {
   lookAt: THREE.Vector3;
 }
 
+export interface BoxObstacle {
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+  yaw: number;
+}
+
 export interface LaVangShrineHandle {
   group: THREE.Group;
   seats: HubStoneSeat[];
   clickableBenches: THREE.Mesh[];
+  clickableCandles: THREE.Mesh[];
   obstacles: { x: number; z: number; radius: number }[];
+  boxObstacles: BoxObstacle[];
+  getGroundY: (x: number, z: number) => number;
   walkTarget: THREE.Vector3;
   plazaCenter: THREE.Vector3;
   zoneRadius: number;
   statueLookAt: THREE.Vector3;
-  update: (elapsed: number) => void;
+  update: (elapsed: number, nightFactor?: number) => void;
 }
 
 /**
@@ -806,7 +817,10 @@ function buildBlindArcadeRow(
 function buildVintageThreeGlobeLamp(
   bronzeGoldMat: THREE.Material,
   lampMat: THREE.Material,
-  glowSpriteTex: THREE.Texture
+  glowSpriteTex: THREE.Texture,
+  haloMatsOut: THREE.SpriteMaterial[],
+  haloSpritesOut: THREE.Sprite[],
+  groundPoolMatsOut: THREE.MeshBasicMaterial[]
 ): THREE.Group {
   const g = new THREE.Group();
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.45, 8), bronzeGoldMat);
@@ -835,19 +849,35 @@ function buildVintageThreeGlobeLamp(
     g.add(globe);
   }
 
-  const halo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: glowSpriteTex,
-      color: 0xffdf85,
-      transparent: true,
-      opacity: 0.62,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
+  const hMat = new THREE.SpriteMaterial({
+    map: glowSpriteTex,
+    color: 0xffdf85,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const halo = new THREE.Sprite(hMat);
   halo.position.set(0, 3.4, 0);
-  halo.scale.set(2.4, 2.4, 1);
+  halo.scale.set(2.8, 2.8, 1);
   g.add(halo);
+  haloMatsOut.push(hMat);
+  haloSpritesOut.push(halo);
+
+  // Warm golden light pool cast on the esplanade ground below the 3-globe lamppost at night
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: glowSpriteTex,
+    color: 0xffcf70,
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 6.2), poolMat);
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.y = 0.035;
+  g.add(pool);
+  groundPoolMatsOut.push(poolMat);
 
   return g;
 }
@@ -1045,9 +1075,14 @@ export function buildLaVangShrine(
     root.add(slab);
   }
 
+  const nightLampHaloMats: THREE.SpriteMaterial[] = [];
+  const nightLampHaloSprites: THREE.Sprite[] = [];
+  const nightGroundPoolMats: THREE.MeshBasicMaterial[] = [];
+
   const bollardPoleGeo = new THREE.CylinderGeometry(0.08, 0.11, 1.15, 6);
   const bollardLampGeo = new THREE.SphereGeometry(0.14, 8, 8);
   const bollardCapGeo = new THREE.ConeGeometry(0.24, 0.16, 6);
+  const bollardPoolGeo = new THREE.PlaneGeometry(3.4, 3.4);
   for (const t of [0.34, 0.62, 0.88]) {
     const pt = promenadeCurve.getPoint(t);
     const tan = promenadeCurve.getTangent(t);
@@ -1064,6 +1099,35 @@ export function buildLaVangShrine(
       const cap = new THREE.Mesh(bollardCapGeo, whiteBenchMat);
       cap.position.set(lx, 1.44, lz);
       root.add(cap);
+
+      const hMat = new THREE.SpriteMaterial({
+        map: textures.glowSprite,
+        color: 0xffcf6a,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const halo = new THREE.Sprite(hMat);
+      halo.position.set(lx, 1.25, lz);
+      halo.scale.set(1.4, 1.4, 1);
+      root.add(halo);
+      nightLampHaloMats.push(hMat);
+      nightLampHaloSprites.push(halo);
+
+      const pMat = new THREE.MeshBasicMaterial({
+        map: textures.glowSprite,
+        color: 0xffca63,
+        transparent: true,
+        opacity: 0.18,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const pool = new THREE.Mesh(bollardPoolGeo, pMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(lx, 0.055, lz);
+      root.add(pool);
+      nightGroundPoolMats.push(pMat);
     }
   }
 
@@ -1698,12 +1762,18 @@ export function buildLaVangShrine(
   monument.add(shrineHalo);
 
   // Primary Warm Sanctuary Light Illuminating Our Lady, Sunburst Dome & Curved White Benches
-  const shrineKeyLight = new THREE.PointLight(0xffe1a0, 12.0, 26, 1.32);
-  shrineKeyLight.position.set(0, deckY + 4.0, 2.6);
+  const shrineKeyLight = new THREE.PointLight(0xffe1a0, 12.0, 32, 1.28);
+  shrineKeyLight.position.set(0, deckY + 4.2, 2.9);
   monument.add(shrineKeyLight);
 
+  // Extra courtyard front-bench warm golden light illuminating all 10 curved benches brightly at night
+  const shrinePlazaLamp = new THREE.PointLight(0xffcf78, 2.0, 24, 1.32);
+  shrinePlazaLamp.position.set(0, 3.85, 5.1);
+  shrine.add(shrinePlazaLamp);
+
+  let maryAccentLight: THREE.PointLight | null = null;
   if (!isMobile) {
-    const maryAccentLight = new THREE.PointLight(0xfff4d6, 5.2, 10, 1.6);
+    maryAccentLight = new THREE.PointLight(0xfff4d6, 5.2, 12, 1.5);
     maryAccentLight.position.set(0, deckY + 2.2, 1.65);
     monument.add(maryAccentLight);
   }
@@ -1948,8 +2018,15 @@ export function buildLaVangShrine(
   const waxMat = new THREE.MeshStandardMaterial({ color: 0xfff8ea, roughness: 0.55 });
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xffdf7a });
   const candleFlames: THREE.Mesh[] = [];
+  const clickableCandles: THREE.Mesh[] = [];
   const candleBodyGeo = new THREE.CylinderGeometry(0.028, 0.03, 0.16, 6);
   const candleFlameGeo = new THREE.ConeGeometry(0.022, 0.075, 5);
+  const candleHitGeo = new THREE.BoxGeometry(1.78, 1.38, 0.92);
+  const candleHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
   const rackIronMat = new THREE.MeshStandardMaterial({
     color: 0x3a2e25,
     roughness: 0.42,
@@ -1980,12 +2057,40 @@ export function buildLaVangShrine(
       rackGroup.add(fl);
       candleFlames.push(fl);
     }
+    // Subtle warm candlelight aura over the rack
+    const candleGlowMat = new THREE.SpriteMaterial({
+      map: textures.glowSprite,
+      color: 0xffc864,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const candleGlow = new THREE.Sprite(candleGlowMat);
+    candleGlow.position.set(0, 0.86, 0);
+    candleGlow.scale.set(1.65, 0.95, 1);
+    rackGroup.add(candleGlow);
+
+    // Generous invisible raycast proxy so tapping/clicking the candles opens the community prayer list
+    const hitMesh = new THREE.Mesh(candleHitGeo, candleHitMat);
+    hitMesh.position.set(0, 0.68, 0);
+    hitMesh.userData = { isLaVangCandleRack: true };
+    rackGroup.add(hitMesh);
+    clickableCandles.push(hitMesh);
+
     monument.add(rackGroup);
   }
 
   // --- 5. Flanking 3-Globe Golden Lamp Posts & Lush Green Backdrop Trees (Exact Reference Framing) ---
   for (const side of [-1, 1]) {
-    const lamp = buildVintageThreeGlobeLamp(bronzeGoldMat, lampBulbMat, textures.glowSprite);
+    const lamp = buildVintageThreeGlobeLamp(
+      bronzeGoldMat,
+      lampBulbMat,
+      textures.glowSprite,
+      nightLampHaloMats,
+      nightLampHaloSprites,
+      nightGroundPoolMats
+    );
     lamp.position.set(side * 7.25, 0.12, -1.75);
     shrine.add(lamp);
 
@@ -2090,6 +2195,8 @@ export function buildLaVangShrine(
     { radius: 7.15, angleDeg: 62 },
   ];
 
+  const boxObstacles: BoxObstacle[] = [];
+
   arcBenchSpecs.forEach(({ radius, angleDeg }) => {
     const theta = deg(angleDeg);
     const bx = Math.sin(theta) * radius;
@@ -2106,15 +2213,26 @@ export function buildLaVangShrine(
     shrine.add(bGroup);
     bGroup.updateMatrixWorld(true);
 
+    // Solid OBB collider for this curved white stone bench so characters never walk through it
+    const benchWorldCenter = new THREE.Vector3(0, 0, 0.02).applyMatrix4(bGroup.matrixWorld);
+    boxObstacles.push({
+      x: benchWorldCenter.x,
+      z: benchWorldCenter.z,
+      halfW: 1.04,
+      halfD: 0.28,
+      yaw: LA_VANG_YAW + theta,
+    });
+
     const benchSeatIndices: number[] = [];
     for (const localX of [-0.66, 0, 0.66]) {
       const seatIdx = seats.length;
       benchSeatIndices.push(seatIdx);
       const sitWorld = new THREE.Vector3(localX, 0, -0.08).applyMatrix4(bGroup.matrixWorld);
       sitWorld.y = 0.12;
-      const kneelWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
+      const kneelWorld = new THREE.Vector3(localX, 0, -0.66).applyMatrix4(bGroup.matrixWorld);
       kneelWorld.y = 0.12;
-      const standWorld = new THREE.Vector3(localX, 0, -0.46).applyMatrix4(bGroup.matrixWorld);
+      // Stand clear in front of the stone bench collider (halfD 0.28 + player radius 0.28 = 0.56 -> 0.64)
+      const standWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
       standWorld.y = 0.12;
       seats.push({
         index: seatIdx,
@@ -2146,15 +2264,23 @@ export function buildLaVangShrine(
     root.add(bGroup);
     bGroup.updateMatrixWorld(true);
 
+    boxObstacles.push({
+      x: pb.x,
+      z: pb.z,
+      halfW: 1.04,
+      halfD: 0.28,
+      yaw: pb.rotY,
+    });
+
     const benchSeatIndices: number[] = [];
     for (const localX of [-0.66, 0, 0.66]) {
       const seatIdx = seats.length;
       benchSeatIndices.push(seatIdx);
       const sitWorld = new THREE.Vector3(localX, 0, -0.08).applyMatrix4(bGroup.matrixWorld);
       sitWorld.y = 0;
-      const kneelWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
+      const kneelWorld = new THREE.Vector3(localX, 0, -0.66).applyMatrix4(bGroup.matrixWorld);
       kneelWorld.y = 0;
-      const standWorld = new THREE.Vector3(localX, 0, -0.46).applyMatrix4(bGroup.matrixWorld);
+      const standWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
       standWorld.y = 0;
       seats.push({
         index: seatIdx,
@@ -2169,33 +2295,115 @@ export function buildLaVangShrine(
     clickableBenches.push(hitProxy);
   });
 
-  // World collision circles snugly hugging the wide neoclassical monument (leaving the entire central aisle clear!)
-  const monCenterWorld = new THREE.Vector3(0, 0, -2.1).applyMatrix4(shrine.matrixWorld);
-  const monLeftWorld = new THREE.Vector3(-3.8, 0, -2.35).applyMatrix4(shrine.matrixWorld);
-  const monRightWorld = new THREE.Vector3(3.8, 0, -2.35).applyMatrix4(shrine.matrixWorld);
+  // Solid OBB obstacles for Đài Đức Mẹ monument walls, statue pedestal, corner planters & votive candle racks
+  // (Leaving the 4 angled front marble steps cleanly walkable & climbable via getGroundY!)
+  monument.updateMatrixWorld(true);
+  const addMonumentBox = (lx: number, lz: number, halfW: number, halfD: number, localYaw = 0) => {
+    const wp = new THREE.Vector3(lx, 0, lz).applyMatrix4(monument.matrixWorld);
+    boxObstacles.push({
+      x: wp.x,
+      z: wp.z,
+      halfW,
+      halfD,
+      yaw: LA_VANG_YAW + localYaw,
+    });
+  };
+  // Main monument body + Mary pedestal + urn row (front blocked cleanly at monument local z = +1.15)
+  addMonumentBox(0, -0.15, 5.25, 1.25);
+  // Left & Right outer corner marble planter boxes
+  addMonumentBox(-5.75, 0.42, 0.68, 0.56);
+  addMonumentBox(5.75, 0.42, 0.68, 0.56);
+  // Twin votive candle racks flanking the bottom steps
+  addMonumentBox(-2.15, 2.75, 0.72, 0.22, 0.18);
+  addMonumentBox(2.15, 2.75, 0.72, 0.22, -0.18);
+
+  // Flanking vintage lampposts & shrubs as slim circle obstacles
+  const leftLampWorld = new THREE.Vector3(-7.25, 0, -1.75).applyMatrix4(shrine.matrixWorld);
+  const rightLampWorld = new THREE.Vector3(7.25, 0, -1.75).applyMatrix4(shrine.matrixWorld);
   const walkTarget = new THREE.Vector3(0, 0, 8.15).applyMatrix4(shrine.matrixWorld);
   walkTarget.y = 0.12;
   const plazaCenter = new THREE.Vector3(0, 0, 1.8).applyMatrix4(shrine.matrixWorld);
   plazaCenter.y = 0;
 
+  // Exact ground elevation helper for Đài Đức Mẹ esplanade (0.12m) & 4 angled marble steps (0.27 -> 0.72m)
+  const cosShrine = Math.cos(LA_VANG_YAW);
+  const sinShrine = Math.sin(LA_VANG_YAW);
+  const getGroundY = (worldX: number, worldZ: number): number => {
+    const dx = worldX - LA_VANG_POS.x;
+    const dz = worldZ - LA_VANG_POS.z;
+    // World -> shrine local coordinates (inverse Y rotation by LA_VANG_YAW)
+    const sx = dx * cosShrine - dz * sinShrine;
+    const sz = dx * sinShrine + dz * cosShrine;
+
+    // Monument-local coordinates (monument sits at shrine-local (0, 0.12, -2.55))
+    const mx = sx;
+    const mz = sz + 2.55;
+
+    // Check 4 trapezoidal angled steps from highest (s=3 -> 0.72m) down to lowest (s=0 -> 0.27m)
+    for (let s = stepCount - 1; s >= 0; s--) {
+      const inset = s * 0.24;
+      const halfW = 6.45 - inset * 0.72;
+      const frontZ = 2.35 - inset;
+      const wingFrontZ = 1.62 - inset * 0.78;
+      const wingStartX = 3.85 - inset * 0.5;
+      const ax = Math.abs(mx);
+      if (ax <= halfW && mz >= -1.35) {
+        const allowedFrontZ =
+          ax <= wingStartX
+            ? frontZ
+            : frontZ - ((ax - wingStartX) / Math.max(0.001, halfW - wingStartX)) * (frontZ - wingFrontZ);
+        if (mz <= allowedFrontZ + 0.06) {
+          return 0.12 + (s + 1) * stepH;
+        }
+      }
+    }
+
+    // Main circular travertine esplanade (radius 9.4m centered at shrine-local (0, 1.8))
+    if (Math.hypot(sx, sz - 1.8) <= 9.45) {
+      return 0.12;
+    }
+    return 0;
+  };
+
   return {
     group: root,
     seats,
     clickableBenches,
+    clickableCandles,
     obstacles: [
-      { x: monCenterWorld.x, z: monCenterWorld.z, radius: 2.35 },
-      { x: monLeftWorld.x, z: monLeftWorld.z, radius: 2.25 },
-      { x: monRightWorld.x, z: monRightWorld.z, radius: 2.25 },
+      { x: leftLampWorld.x, z: leftLampWorld.z, radius: 0.52 },
+      { x: rightLampWorld.x, z: rightLampWorld.z, radius: 0.52 },
     ],
+    boxObstacles,
+    getGroundY,
     walkTarget,
     plazaCenter,
     zoneRadius: 11.0,
     statueLookAt: statueWorldTarget,
-    update: (elapsed: number) => {
+    update: (elapsed: number, nightFactor = 0.5) => {
+      const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 1.75);
-      shrineHaloMat.opacity = 0.48 + pulse * 0.2;
-      shrineKeyLight.intensity = 11.2 + pulse * 1.25;
-      crossHalo.scale.setScalar(2.65 + pulse * 0.4);
+      shrineHaloMat.opacity = 0.34 + nf * 0.44 + pulse * 0.16;
+      shrineKeyLight.intensity = 8.5 + nf * 11.5 + pulse * 1.4;
+      shrinePlazaLamp.intensity = 0.4 + nf * 9.8 + pulse * 0.5;
+      if (maryAccentLight) {
+        maryAccentLight.intensity = 3.2 + nf * 5.8;
+      }
+      warmCoveGlowMat.emissiveIntensity = 0.85 + nf * 1.55;
+      sunburstBackMat.emissiveIntensity = 0.65 + nf * 0.95;
+      crossHalo.scale.setScalar(2.45 + nf * 0.95 + pulse * 0.35);
+
+      // Dynamically brighten promenade bollards & 3-globe golden lampposts at night
+      const haloOpacity = 0.18 + nf * 0.74;
+      const haloScale = 0.9 + nf * 0.95;
+      for (let i = 0; i < nightLampHaloMats.length; i++) {
+        nightLampHaloMats[i].opacity = haloOpacity;
+        nightLampHaloSprites[i].scale.set(haloScale, haloScale, 1);
+      }
+      const poolOpacity = 0.03 + nf * 0.46;
+      for (let i = 0; i < nightGroundPoolMats.length; i++) {
+        nightGroundPoolMats[i].opacity = poolOpacity;
+      }
 
       for (let i = 0; i < candleFlames.length; i++) {
         candleFlames[i].scale.y = 0.86 + Math.sin(elapsed * 7.2 + i * 1.25) * 0.18;

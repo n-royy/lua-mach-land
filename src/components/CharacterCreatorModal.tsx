@@ -221,13 +221,13 @@ export function CharacterCreatorModal({
             <div className="mb-4 pr-10 flex flex-wrap items-end justify-between gap-3">
               <div>
                 <p className="text-xs text-[#F59E0B]/85">
-                  Tùy chỉnh nhân vật 3D · Nam & Nữ theo phong cách
+                  Nhân vật 3D
                 </p>
                 <h2
                   id="char-creator-title"
                   className="mt-0.5 font-serif text-xl sm:text-2xl font-normal text-[#F5F0E6]"
                 >
-                  Chọn nhân vật & phối đồ theo style của bạn
+                  Tùy chỉnh nhân vật
                 </h2>
               </div>
 
@@ -570,7 +570,7 @@ export function CharacterCreatorModal({
                     className="inline-flex items-center gap-2 rounded-xl border border-[#F59E0B]/60 bg-[#F59E0B]/22 px-5 py-2.5 text-xs font-medium text-[#F5F0E6] transition-colors hover:bg-[#F59E0B]/34 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <UserCheck className="h-4 w-4 text-[#F59E0B]" />
-                    <span>{saving ? 'Đang lưu...' : 'Lưu tùy chỉnh nhân vật'}</span>
+                    <span>{saving ? 'Đang lưu...' : 'Lưu nhân vật'}</span>
                   </button>
                 </div>
               </div>

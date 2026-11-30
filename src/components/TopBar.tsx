@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   Church,
+  Coins,
   Eye,
   EyeOff,
   Gamepad2,
@@ -10,6 +11,7 @@ import {
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
+import { CURRENCY_SHORT_VI, formatCoins } from '../data/currency';
 import type { LocalIntention, SanctuaryConfig, UserSiteZone } from '../data/prayers';
 import type { CharacterDoc, PrayerScheduleDoc, UserProfileDoc } from '../firebase/firestoreService';
 
@@ -23,8 +25,10 @@ interface TopBarProps {
   attendeeCount: number;
   userProfile: UserProfileDoc | null;
   userCharacter: CharacterDoc | null;
+  userCoins: number;
   zenMode: boolean;
   onToggleZen: () => void;
+  onOpenTopUpStore: () => void;
   onOpenCharacter: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
@@ -40,8 +44,10 @@ export function TopBar({
   attendeeCount,
   userProfile,
   userCharacter,
+  userCoins,
   zenMode,
   onToggleZen,
+  onOpenTopUpStore,
   onOpenCharacter,
   onOpenAuth,
   onSignOut,
@@ -138,6 +144,16 @@ export function TopBar({
           <div className="pointer-events-auto flex md:hidden items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={onOpenTopUpStore}
+              className="inline-flex items-center justify-center gap-1 h-9 rounded-xl border border-[#F59E0B]/55 bg-[#1B130B]/94 px-2.5 text-xs font-semibold text-[#FDE68A] active:scale-95 transition-colors cursor-pointer tabular-nums"
+              title="Ví Xu Lúa Mạch · Gói nạp & đổi chip"
+            >
+              <Coins className="h-3.5 w-3.5 text-[#F59E0B] shrink-0" />
+              <span>{formatCoins(userCoins)}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onOpenCharacter}
               className="inline-flex items-center justify-center h-9 w-9 rounded-xl border border-[#F59E0B]/45 bg-[#120E0C]/92 text-[#FDE68A] hover:bg-[#F59E0B]/20 active:scale-95 transition-colors cursor-pointer"
               title="Tùy chỉnh nhân vật & hồ sơ"
@@ -227,8 +243,20 @@ export function TopBar({
           </button>
         </nav>
 
-        {/* Zone 3: Desktop Right Controls (Customization + Account + Zen) */}
+        {/* Zone 3: Desktop Right Controls (Coins + Customization + Account + Zen) */}
         <div className="pointer-events-auto hidden md:flex items-center justify-end gap-2 md:flex-1 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenTopUpStore}
+            className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-[#F59E0B]/55 bg-[#1B130B]/94 px-3 text-xs font-semibold text-[#FDE68A] transition-colors hover:bg-[#F59E0B]/24 cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+            title="Ví Xu Lúa Mạch · Gói nạp & đổi chip"
+          >
+            <Coins className="h-3.5 w-3.5 text-[#F59E0B] shrink-0" />
+            <span>
+              {formatCoins(userCoins)} {CURRENCY_SHORT_VI}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenCharacter}

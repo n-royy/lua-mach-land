@@ -172,9 +172,32 @@ service cloud.firestore {
         ])
         && isValidId(data.uid)
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
-        && data.chips is number && data.chips >= 0 && data.chips <= 10000000
-        && data.totalAdminGranted is number && data.totalAdminGranted >= 0 && data.totalAdminGranted <= 100000000
+        && data.chips is number && data.chips >= 0 && data.chips <= 100000000
+        && data.totalAdminGranted is number && data.totalAdminGranted >= 0 && data.totalAdminGranted <= 1000000000
         && data.chipRequestPending is bool
+        && data.visibility is string && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameWallet(data) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'coins', 'totalAdminTopUp',
+          'topUpRequestPending', 'pendingPackageId', 'pendingTopUpNote',
+          'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'coins', 'totalAdminTopUp',
+          'topUpRequestPending', 'pendingPackageId', 'pendingTopUpNote',
+          'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+        && data.coins is number && data.coins >= 0 && data.coins <= 100000000
+        && data.totalAdminTopUp is number && data.totalAdminTopUp >= 0 && data.totalAdminTopUp <= 1000000000
+        && data.topUpRequestPending is bool
+        && data.pendingPackageId is string && data.pendingPackageId.size() <= 40
+        && data.pendingTopUpNote is string && data.pendingTopUpNote.size() <= 160
         && data.visibility is string && data.visibility == 'public'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -231,6 +254,88 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'grantedAt'])
         && isValidId(data.uid)
         && data.grantedAt is timestamp;
+    }
+
+    function isValidVoucherRedemption(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'characterName', 'voucherId', 'voucherTitle',
+          'voucherCode', 'vndValue', 'costCoins', 'contactNote',
+          'adminNote', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'characterName', 'voucherId', 'voucherTitle',
+          'voucherCode', 'vndValue', 'costCoins', 'contactNote',
+          'adminNote', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+        && data.voucherId is string && data.voucherId.size() >= 1 && data.voucherId.size() <= 40
+        && data.voucherTitle is string && data.voucherTitle.size() >= 2 && data.voucherTitle.size() <= 80
+        && data.voucherCode is string && data.voucherCode.size() >= 4 && data.voucherCode.size() <= 32
+        && data.vndValue is number && data.vndValue >= 10000 && data.vndValue <= 5000000
+        && data.costCoins is number && data.costCoins >= 10000 && data.costCoins <= 5000000
+        && data.contactNote is string && data.contactNote.size() <= 160
+        && data.adminNote is string && data.adminNote.size() <= 160
+        && data.status is string && data.status in ['pending', 'delivered', 'refunded']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommemorativeAward(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'eventName', 'seasonLabel', 'recipientName',
+          'description', 'medalStyle', 'visibility', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'eventName', 'seasonLabel', 'recipientName',
+          'description', 'medalStyle', 'visibility', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 80
+        && data.seasonLabel is string && data.seasonLabel.size() >= 2 && data.seasonLabel.size() <= 40
+        && data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 60
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 240
+        && data.medalStyle is string && data.medalStyle in ['gold_cup', 'wheat_crest', 'platinum_star', 'candle_shield', 'crown_laurel']
+        && data.visibility is string && data.visibility == 'public'
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function expectedDailyRewardCoins(day) {
+      return day == 10 ? 1100
+        : (day == 30 ? 5100
+          : (day == 100 ? 20100 : 100));
+    }
+
+    function isValidDailyReward(data) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'totalDays', 'currentStreak', 'lastClaimDate',
+          'lastRewardCoins', 'totalEarnedCoins', 'claimedMilestones',
+          'lastClaimAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'totalDays', 'currentStreak', 'lastClaimDate',
+          'lastRewardCoins', 'totalEarnedCoins', 'claimedMilestones',
+          'lastClaimAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+        && data.totalDays is number && data.totalDays >= 1 && data.totalDays <= 100000
+        && data.currentStreak is number && data.currentStreak >= 1 && data.currentStreak <= 100000
+        && data.lastClaimDate is string && data.lastClaimDate.size() == 10
+        && data.lastClaimDate.matches('^[0-9]{4}-[0-1][0-9]-[0-3][0-9]$')
+        && data.lastRewardCoins is number && data.lastRewardCoins >= 100 && data.lastRewardCoins <= 20100
+        && data.totalEarnedCoins is number && data.totalEarnedCoins >= 100 && data.totalEarnedCoins <= 100000000
+        && data.claimedMilestones is list && data.claimedMilestones.size() <= 3
+        && (data.claimedMilestones.size() == 0 || data.claimedMilestones[0] is number)
+        && data.lastClaimAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // =========================================================================
@@ -398,11 +503,103 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'characterName', 'chipRequestPending', 'updatedAt'
             ])) ||
-          (isOwner(userId) && existing().totalAdminGranted > 0
+          (isOwner(userId)
+            && (existing().totalAdminGranted > 0
+              || (exists(/databases/$(database)/documents/game_wallets/$(userId))
+                && get(/databases/$(database)/documents/game_wallets/$(userId)).data.totalAdminTopUp > 0))
             && incoming().totalAdminGranted == existing().totalAdminGranted
-            && incoming().chips <= existing().chips + 200000
+            && incoming().chips <= existing().chips + 5000000
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'characterName', 'chips', 'updatedAt'
+            ])) ||
+          (isOwner(userId)
+            && incoming().totalAdminGranted == existing().totalAdminGranted
+            && incoming().chipRequestPending == existing().chipRequestPending
+            && exists(/databases/$(database)/documents/game_wallets/$(userId))
+            && getAfter(/databases/$(database)/documents/game_wallets/$(userId)).data.coins
+              < get(/databases/$(database)/documents/game_wallets/$(userId)).data.coins
+            && incoming().chips - existing().chips
+              == (get(/databases/$(database)/documents/game_wallets/$(userId)).data.coins
+                - getAfter(/databases/$(database)/documents/game_wallets/$(userId)).data.coins)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'chips', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /game_wallets/{userId} — Universal Xu Lúa Mạch Currency Wallet (1 Xu = 1 Chip = 1 VND)
+    // =========================================================================
+    match /game_wallets/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidGameWallet(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().coins == 0
+            && incoming().totalAdminTopUp == 0
+            && incoming().topUpRequestPending == false
+            && incoming().pendingPackageId == ''
+            && incoming().pendingTopUpNote == '')
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidGameWallet(incoming())
+        && incoming().uid == existing().uid
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'characterName', 'coins', 'totalAdminTopUp', 'topUpRequestPending',
+            'pendingPackageId', 'pendingTopUpNote', 'updatedAt'
+          ])) ||
+          (isOwner(userId)
+            && incoming().coins == existing().coins
+            && incoming().totalAdminTopUp == existing().totalAdminTopUp
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'topUpRequestPending', 'pendingPackageId', 'pendingTopUpNote', 'updatedAt'
+            ])) ||
+          (isOwner(userId)
+            && incoming().coins < existing().coins
+            && incoming().coins >= 0
+            && incoming().totalAdminTopUp == existing().totalAdminTopUp
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'coins', 'updatedAt'
+            ])) ||
+          (isOwner(userId)
+            && incoming().coins > existing().coins
+            && incoming().totalAdminTopUp == existing().totalAdminTopUp
+            && exists(/databases/$(database)/documents/poker_wallets/$(userId))
+            && (existing().totalAdminTopUp > 0
+              || get(/databases/$(database)/documents/poker_wallets/$(userId)).data.totalAdminGranted > 0)
+            && getAfter(/databases/$(database)/documents/poker_wallets/$(userId)).data.chips
+              < get(/databases/$(database)/documents/poker_wallets/$(userId)).data.chips
+            && incoming().coins - existing().coins
+              == (get(/databases/$(database)/documents/poker_wallets/$(userId)).data.chips
+                - getAfter(/databases/$(database)/documents/poker_wallets/$(userId)).data.chips)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'coins', 'updatedAt'
+            ])) ||
+          (isOwner(userId)
+            && incoming().coins > existing().coins
+            && incoming().totalAdminTopUp == existing().totalAdminTopUp
+            && existsAfter(/databases/$(database)/documents/daily_rewards/$(userId))
+            && getAfter(/databases/$(database)/documents/daily_rewards/$(userId)).data.lastClaimAt == request.time
+            && incoming().coins - existing().coins
+              == getAfter(/databases/$(database)/documents/daily_rewards/$(userId)).data.lastRewardCoins
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'characterName', 'coins', 'updatedAt'
             ]))
         );
 
@@ -442,21 +639,157 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // /intentions/{intentionId} — Public Community Prayer Candles
+    // /intentions/{intentionId} — Public Community Prayer Candles (7-Day TTL)
     // =========================================================================
     match /intentions/{intentionId} {
-      allow get: if isSignedIn() && isValidId(intentionId) && existing().visibility == 'public';
-      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow get: if isValidId(intentionId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
 
       allow create: if isVerifiedUser()
         && isValidId(intentionId)
         && isValidIntention(incoming())
         && incoming().uid == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/game_wallets/$(request.auth.uid))
+        && get(/databases/$(database)/documents/game_wallets/$(request.auth.uid)).data.coins >= 2000
+        && getAfter(/databases/$(database)/documents/game_wallets/$(request.auth.uid)).data.coins
+          == get(/databases/$(database)/documents/game_wallets/$(request.auth.uid)).data.coins - 2000;
 
       allow update: if false;
 
-      allow delete: if isVerifiedUser() && isValidId(intentionId) && (isOwner(existing().uid) || isAdmin());
+      allow delete: if isVerifiedUser()
+        && isValidId(intentionId)
+        && (isOwner(existing().uid)
+          || isAdmin()
+          || request.time > existing().createdAt + duration.value(7, 'd'));
+    }
+
+    // =========================================================================
+    // /voucher_redemptions/{redemptionId} — Beer Voucher Exchange Records (1:1 VND)
+    // =========================================================================
+    match /voucher_redemptions/{redemptionId} {
+      allow get: if isSignedIn() && isValidId(redemptionId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(redemptionId)
+        && isValidVoucherRedemption(incoming())
+        && incoming().id == redemptionId
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().costCoins == incoming().vndValue
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/game_wallets/$(request.auth.uid))
+        && get(/databases/$(database)/documents/game_wallets/$(request.auth.uid)).data.coins >= incoming().costCoins
+        && getAfter(/databases/$(database)/documents/game_wallets/$(request.auth.uid)).data.coins
+          == get(/databases/$(database)/documents/game_wallets/$(request.auth.uid)).data.coins - incoming().costCoins;
+
+      allow update: if isVerifiedUser()
+        && isValidId(redemptionId)
+        && isValidVoucherRedemption(incoming())
+        && isAdmin()
+        && existing().status == 'pending'
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().characterName == existing().characterName
+        && incoming().voucherId == existing().voucherId
+        && incoming().voucherTitle == existing().voucherTitle
+        && incoming().voucherCode == existing().voucherCode
+        && incoming().vndValue == existing().vndValue
+        && incoming().costCoins == existing().costCoins
+        && incoming().contactNote == existing().contactNote
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(redemptionId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /commemorative_awards/{awardId} — Public Event Trophies at Khu Lúa Mạch
+    // =========================================================================
+    match /commemorative_awards/{awardId} {
+      allow get: if isValidId(awardId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(awardId)
+        && isValidCommemorativeAward(incoming())
+        && isAdmin()
+        && incoming().id == awardId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(awardId)
+        && isValidCommemorativeAward(incoming())
+        && isAdmin()
+        && incoming().id == existing().id
+        && incoming().visibility == existing().visibility
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'eventName', 'seasonLabel', 'recipientName',
+          'description', 'medalStyle', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(awardId) && isAdmin();
+    }
+
+    // =========================================================================
+    // /daily_rewards/{userId} — Daily Check-In Rewards (+100 Xu + 10/30/100 Milestones)
+    // =========================================================================
+    match /daily_rewards/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidDailyReward(incoming())
+        && isOwner(userId)
+        && incoming().uid == userId
+        && incoming().totalDays == 1
+        && incoming().currentStreak == 1
+        && incoming().lastRewardCoins == 100
+        && incoming().totalEarnedCoins == 100
+        && incoming().claimedMilestones.size() == 0
+        && incoming().lastClaimAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/game_wallets/$(userId))
+        && getAfter(/databases/$(database)/documents/game_wallets/$(userId)).data.coins
+          == get(/databases/$(database)/documents/game_wallets/$(userId)).data.coins + 100;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidDailyReward(incoming())
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().totalDays == existing().totalDays + 1
+        && (incoming().currentStreak == 1 || incoming().currentStreak == existing().currentStreak + 1)
+        && incoming().lastClaimDate > existing().lastClaimDate
+        && request.time >= existing().lastClaimAt + duration.value(4, 'h')
+        && incoming().lastRewardCoins == expectedDailyRewardCoins(incoming().totalDays)
+        && incoming().totalEarnedCoins == existing().totalEarnedCoins + incoming().lastRewardCoins
+        && incoming().lastClaimAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'characterName', 'totalDays', 'currentStreak', 'lastClaimDate',
+          'lastRewardCoins', 'totalEarnedCoins', 'claimedMilestones',
+          'lastClaimAt', 'updatedAt'
+        ])
+        && exists(/databases/$(database)/documents/game_wallets/$(userId))
+        && getAfter(/databases/$(database)/documents/game_wallets/$(userId)).data.coins
+          == get(/databases/$(database)/documents/game_wallets/$(userId)).data.coins + incoming().lastRewardCoins;
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
     }
 
     // =========================================================================

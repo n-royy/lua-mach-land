@@ -29,9 +29,9 @@ export function GameLoadingScreen({
   const clampedProgress = Math.max(0, Math.min(100, Math.round(progress)));
 
   const steps = [
-    { label: 'Đồng bộ tài khoản & lịch cầu nguyện', done: accountDone },
-    { label: 'Dựng không gian 3D Nhà Thờ & Đài Đức Mẹ', done: sceneDone },
-    { label: 'Khởi tạo âm thanh & giao diện trải nghiệm', done: audioDone },
+    { label: 'Đồng bộ tài khoản', done: accountDone },
+    { label: 'Tải không gian 3D', done: sceneDone },
+    { label: 'Khởi tạo âm thanh', done: audioDone },
   ];
 
   return (
@@ -60,7 +60,7 @@ export function GameLoadingScreen({
             </div>
 
             <p className="text-[11px] tracking-[0.2em] uppercase text-[#F5F0E6]/50">
-              Đang chuẩn bị không gian bình an
+              Đang tải thế giới 3D
             </p>
 
             <h1 className="mt-1.5 font-serif text-3xl sm:text-4xl font-normal text-[#F5F0E6] leading-tight">
@@ -128,7 +128,7 @@ export function GameLoadingScreen({
                     className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#F59E0B]/65 bg-[#F59E0B]/24 px-5 py-3 text-sm font-semibold text-[#F5F0E6] transition-all hover:bg-[#F59E0B]/34 active:scale-[0.98] cursor-pointer"
                   >
                     <Volume2 className="h-4 w-4 text-[#FDE68A]" />
-                    <span>Bắt đầu trải nghiệm</span>
+                    <span>Vào game</span>
                   </button>
                   <button
                     type="button"
@@ -136,7 +136,7 @@ export function GameLoadingScreen({
                     className="min-h-[44px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs text-[#F5F0E6]/58 hover:text-[#F5F0E6]/85 transition-colors cursor-pointer"
                   >
                     <VolumeX className="h-3.5 w-3.5" />
-                    <span>Vào không bật âm thanh</span>
+                    <span>Vào tắt tiếng</span>
                   </button>
                 </motion.div>
               )}

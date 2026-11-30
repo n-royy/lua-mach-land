@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
+  Beer,
   CalendarClock,
   Check,
   Coins,
@@ -12,13 +13,28 @@ import {
   Lock,
   LogIn,
   Plus,
+  RotateCcw,
   Save,
   ShieldCheck,
   Spade,
   Sparkles,
   Trash2,
+  Trophy,
   Users,
+  Wallet,
+  Wheat,
 } from 'lucide-react';
+import {
+  CURRENCY_NAME_VI,
+  CURRENCY_SHORT_VI,
+  formatCoins,
+  formatRelativeTimeVi,
+  formatVnd,
+  getTopUpPackageById,
+  POKER_CHIPS_PER_COIN,
+  TOP_UP_PACKAGES,
+  type CommemorativeMedalStyle,
+} from '../data/currency';
 import {
   LIGHTING_MOODS,
   SACRED_CENTERPIECES,
@@ -31,21 +47,24 @@ import {
 } from '../data/prayers';
 import type {
   CharacterDoc,
+  CommemorativeAwardDoc,
   FirestoreIntentionDoc,
+  GameWalletDoc,
   PokerWalletDoc,
   PrayerScheduleDoc,
   SanctuaryConfigFirestoreDoc,
   ScheduleStatus,
   UserProfileDoc,
+  VoucherRedemptionDoc,
 } from '../firebase/firestoreService';
-import { ADMIN_STARTING_CHIPS, BIG_BLIND, SMALL_BLIND } from '../game/pokerEngine';
+import { ADMIN_STARTING_CHIPS } from '../game/pokerEngine';
 import {
   formatScheduleDateVi,
   getScheduleAvailability,
   toLocalDateInputValue,
 } from '../utils/scheduleTime';
 
-type AdminSection = 'schedules' | 'sanctuaries' | 'poker' | 'community';
+type AdminSection = 'schedules' | 'sanctuaries' | 'currency' | 'luamach' | 'poker' | 'community';
 
 interface AdminSiteProps {
   isAdmin: boolean;
@@ -56,7 +75,10 @@ interface AdminSiteProps {
   savedSanctuaryDocs: Partial<Record<SanctuaryId, SanctuaryConfigFirestoreDoc>>;
   attendees: CharacterDoc[];
   intentions: FirestoreIntentionDoc[];
+  gameWallets: GameWalletDoc[];
   pokerWallets: PokerWalletDoc[];
+  voucherRedemptions: VoucherRedemptionDoc[];
+  commemorativeAwards: CommemorativeAwardDoc[];
   onSwitchToUserSite: (previewSanctuaryId?: SanctuaryId) => void;
   onOpenAuth: () => void;
   onCreateSchedule: (
@@ -81,12 +103,32 @@ interface AdminSiteProps {
     }
   ) => Promise<void>;
   onDeleteIntention: (intentionId: string) => Promise<void>;
+  onAdminGrantGameCoins: (
+    targetUid: string,
+    characterName: string,
+    amount: number,
+    mode?: 'add' | 'set'
+  ) => Promise<void>;
   onAdminGrantPokerChips: (
     targetUid: string,
     characterName: string,
     amount: number,
     mode?: 'add' | 'set'
   ) => Promise<void>;
+  onAdminUpdateVoucherRedemption: (
+    redemption: VoucherRedemptionDoc,
+    nextStatus: 'delivered' | 'refunded',
+    adminNote: string
+  ) => Promise<void>;
+  onCreateCommemorativeAward: (input: {
+    title: string;
+    eventName: string;
+    seasonLabel: string;
+    recipientName: string;
+    description: string;
+    medalStyle: CommemorativeMedalStyle;
+  }) => Promise<void>;
+  onDeleteCommemorativeAward: (awardId: string) => Promise<void>;
 }
 
 const STATUS_META: Record<ScheduleStatus, { label: string; color: string }> = {
@@ -94,6 +136,14 @@ const STATUS_META: Record<ScheduleStatus, { label: string; color: string }> = {
   scheduled: { label: 'Sắp tới', color: 'text-[#F59E0B]' },
   ended: { label: 'Đã kết thúc', color: 'text-[#F5F0E6]/45' },
 };
+
+const MEDAL_STYLE_OPTIONS: { id: CommemorativeMedalStyle; label: string }[] = [
+  { id: 'gold_cup', label: 'Cúp Vàng Vô Địch' },
+  { id: 'wheat_crest', label: 'Huy Hiệu Bông Lúa Mạch' },
+  { id: 'platinum_star', label: 'Ngôi Sao Bạch Kim' },
+  { id: 'candle_shield', label: 'Khiên Nến Ánh Sáng' },
+  { id: 'crown_laurel', label: 'Vương Miện Nguyệt Quế' },
+];
 
 export function AdminSite({
   isAdmin,
@@ -104,7 +154,10 @@ export function AdminSite({
   savedSanctuaryDocs,
   attendees,
   intentions,
+  gameWallets,
   pokerWallets,
+  voucherRedemptions,
+  commemorativeAwards,
   onSwitchToUserSite,
   onOpenAuth,
   onCreateSchedule,
@@ -114,7 +167,11 @@ export function AdminSite({
   onSeedSampleSchedules,
   onSaveSanctuaryConfig,
   onDeleteIntention,
+  onAdminGrantGameCoins,
   onAdminGrantPokerChips,
+  onAdminUpdateVoucherRedemption,
+  onCreateCommemorativeAward,
+  onDeleteCommemorativeAward,
 }: AdminSiteProps) {
   const [section, setSection] = useState<AdminSection>('sanctuaries');
 
@@ -285,6 +342,24 @@ export function AdminSite({
   const [status, setStatus] = useState<ScheduleStatus>('scheduled');
   const [creatingSched, setCreatingSched] = useState(false);
 
+  // --- Universal Game Currency (Xu Lúa Mạch) Funding State ---
+  const [customCoinInputs, setCustomCoinInputs] = useState<Record<string, string>>({});
+  const [grantingCoinUid, setGrantingCoinUid] = useState<string | null>(null);
+  const [manualCoinUid, setManualCoinUid] = useState('');
+  const [manualCoinName, setManualCoinName] = useState('');
+  const [manualCoinAmount, setManualCoinAmount] = useState('50000');
+
+  // --- Khu Lúa Mạch: Beer Voucher & Commemorative Awards Management State ---
+  const [voucherNotes, setVoucherNotes] = useState<Record<string, string>>({});
+  const [updatingVoucherId, setUpdatingVoucherId] = useState<string | null>(null);
+  const [awardTitle, setAwardTitle] = useState('');
+  const [awardEvent, setAwardEvent] = useState('');
+  const [awardSeason, setAwardSeason] = useState('Mùa Hè 2026');
+  const [awardRecipient, setAwardRecipient] = useState('');
+  const [awardStyle, setAwardStyle] = useState<CommemorativeMedalStyle>('gold_cup');
+  const [awardDesc, setAwardDesc] = useState('');
+  const [creatingAward, setCreatingAward] = useState(false);
+
   // --- Poker Chip Funding State ---
   const [customChipInputs, setCustomChipInputs] = useState<Record<string, string>>({});
   const [grantingUid, setGrantingUid] = useState<string | null>(null);
@@ -292,6 +367,8 @@ export function AdminSite({
   const [manualName, setManualName] = useState('');
   const [manualAmount, setManualAmount] = useState(String(ADMIN_STARTING_CHIPS));
 
+  const pendingCoinRequestsCount = gameWallets.filter((w) => w.topUpRequestPending).length;
+  const pendingVoucherCount = voucherRedemptions.filter((v) => v.status === 'pending').length;
   const pendingChipRequestsCount = pokerWallets.filter((w) => w.chipRequestPending).length;
 
   const selectedArtwork =
@@ -352,6 +429,80 @@ export function AdminSite({
       await onAdminGrantPokerChips(targetUid.trim(), characterName.trim() || 'Người chơi', amount, mode);
     } finally {
       setGrantingUid(null);
+    }
+  };
+
+  const handleGrantCoins = async (
+    targetUid: string,
+    characterName: string,
+    amount: number,
+    mode: 'add' | 'set' = 'add'
+  ) => {
+    if (!isAdmin || !targetUid.trim()) return;
+    setGrantingCoinUid(targetUid);
+    try {
+      await onAdminGrantGameCoins(
+        targetUid.trim(),
+        characterName.trim() || 'Người chơi',
+        amount,
+        mode
+      );
+    } finally {
+      setGrantingCoinUid(null);
+    }
+  };
+
+  const handleManualCoinGrantSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const amt = Math.max(0, Math.floor(Number(manualCoinAmount) || 0));
+    if (!manualCoinUid.trim() || amt <= 0) return;
+    await handleGrantCoins(
+      manualCoinUid.trim(),
+      manualCoinName.trim() || 'Người chơi',
+      amt,
+      'add'
+    );
+    setManualCoinUid('');
+    setManualCoinName('');
+    setManualCoinAmount('50000');
+  };
+
+  const handleVoucherAction = async (
+    redemption: VoucherRedemptionDoc,
+    nextStatus: 'delivered' | 'refunded'
+  ) => {
+    if (!isAdmin) return;
+    setUpdatingVoucherId(redemption.id);
+    try {
+      await onAdminUpdateVoucherRedemption(
+        redemption,
+        nextStatus,
+        voucherNotes[redemption.id] ?? ''
+      );
+    } finally {
+      setUpdatingVoucherId(null);
+    }
+  };
+
+  const handleCreateAwardSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || awardTitle.trim().length < 2 || awardEvent.trim().length < 2) return;
+    setCreatingAward(true);
+    try {
+      await onCreateCommemorativeAward({
+        title: awardTitle.trim(),
+        eventName: awardEvent.trim(),
+        seasonLabel: awardSeason.trim() || 'Mùa 2026',
+        recipientName: awardRecipient.trim() || 'Thành viên Lúa Mạch',
+        description: awardDesc.trim() || 'Kỷ niệm chương vinh danh sự kiện tại Lúa Mạch Land.',
+        medalStyle: awardStyle,
+      });
+      setAwardTitle('');
+      setAwardEvent('');
+      setAwardRecipient('');
+      setAwardDesc('');
+    } finally {
+      setCreatingAward(false);
     }
   };
 
@@ -612,6 +763,46 @@ export function AdminSite({
 
             <button
               type="button"
+              onClick={() => setSection('currency')}
+              className={`flex items-center justify-between gap-2 rounded-xl px-3 lg:px-3.5 py-2 lg:py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                section === 'currency'
+                  ? 'bg-[#F59E0B]/18 text-[#FDE68A] border border-[#F59E0B]/40'
+                  : 'text-[#F5F0E6]/70 hover:bg-[#F5F0E6]/[0.05] hover:text-[#F5F0E6] border border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 shrink-0" />
+                <span>Nạp Xu Lúa Mạch</span>
+              </span>
+              {pendingCoinRequestsCount > 0 && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-rose-500/85 px-1.5 text-[10px] font-bold tabular-nums text-white">
+                  {pendingCoinRequestsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('luamach')}
+              className={`flex items-center justify-between gap-2 rounded-xl px-3 lg:px-3.5 py-2 lg:py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                section === 'luamach'
+                  ? 'bg-[#F59E0B]/18 text-[#FDE68A] border border-[#F59E0B]/40'
+                  : 'text-[#F5F0E6]/70 hover:bg-[#F5F0E6]/[0.05] hover:text-[#F5F0E6] border border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Wheat className="h-4 w-4 shrink-0" />
+                <span>Voucher &amp; Kỷ Niệm</span>
+              </span>
+              {pendingVoucherCount > 0 && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-rose-500/85 px-1.5 text-[10px] font-bold tabular-nums text-white">
+                  {pendingVoucherCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSection('poker')}
               className={`flex items-center justify-between gap-2 rounded-xl px-3 lg:px-3.5 py-2 lg:py-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 section === 'poker'
@@ -686,9 +877,13 @@ export function AdminSite({
                 ? 'Chỉnh Sửa Địa Điểm & Tượng Thờ'
                 : section === 'schedules'
                   ? 'Quản Lý Giờ Cầu Nguyện'
-                  : section === 'poker'
-                    ? 'Quản Lý Chip Poker (10.000 Khởi Điểm)'
-                    : 'Cộng Đoàn & Ý Nguyện'}
+                  : section === 'currency'
+                    ? `Quản Lý Nạp ${CURRENCY_NAME_VI} (1:1 VNĐ)`
+                    : section === 'luamach'
+                      ? 'Khu Lúa Mạch · Voucher Bia & Kỷ Niệm Chương'
+                      : section === 'poker'
+                        ? 'Quản Lý Chip Poker (1 Xu = 1 Chip = 1 VNĐ)'
+                        : 'Cộng Đoàn & Ý Nguyện'}
             </span>
           </div>
 
@@ -1293,6 +1488,506 @@ export function AdminSite({
           )}
 
           {/* =================================================================== */}
+          {/* TAB: UNIVERSAL GAME CURRENCY ("XU LÚA MẠCH") & PACKAGE APPROVALS     */}
+          {/* =================================================================== */}
+          {section === 'currency' && (
+            <section className="space-y-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-[#F59E0B]">
+                    <Wallet className="h-3.5 w-3.5" />
+                    <span>
+                      Đồng Tiền Chung Ngang Giá 1:1 · 1 {CURRENCY_SHORT_VI} = {POKER_CHIPS_PER_COIN}{' '}
+                      Chip Poker = 1 VNĐ Voucher Bia
+                    </span>
+                  </div>
+                  <h1 className="font-serif text-3xl text-[#F5F0E6]">
+                    Quản Lý Nạp {CURRENCY_NAME_VI} &amp; Duyệt Gói
+                  </h1>
+                  <p className="text-sm text-[#F5F0E6]/62">
+                    Mệnh giá quy đổi chuẩn 1:1 với VNĐ giúp người chơi tính toán cực dễ khi mua chip Poker hoặc đổi Voucher Bia tại Khu Lúa Mạch.
+                  </p>
+                </div>
+
+                {userProfile?.uid && (
+                  <button
+                    type="button"
+                    disabled={grantingCoinUid === userProfile.uid}
+                    onClick={() =>
+                      void handleGrantCoins(
+                        userProfile.uid,
+                        userProfile.displayName || 'Quản trị viên',
+                        100000,
+                        'add'
+                      )
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#F59E0B]/55 bg-[#F59E0B]/18 px-4 py-2.5 text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/28 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Coins className="h-4 w-4" />
+                    <span>+ Nạp 100.000 {CURRENCY_SHORT_VI} cho tôi</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Manual Grant Coins Form by UID */}
+              <form
+                onSubmit={handleManualCoinGrantSubmit}
+                className="rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E] p-5 space-y-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-serif text-lg text-[#F5F0E6]">
+                    Cộng {CURRENCY_NAME_VI} Nhanh Theo Mã Tài Khoản (UID)
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {TOP_UP_PACKAGES.map((pkg) => (
+                      <button
+                        key={pkg.id}
+                        type="button"
+                        onClick={() => setManualCoinAmount(String(pkg.totalCoins))}
+                        className="rounded-lg border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2.5 py-1 text-[11px] text-[#FDE68A] hover:bg-[#F59E0B]/20 cursor-pointer tabular-nums"
+                      >
+                        {pkg.code}: +{formatCoins(pkg.totalCoins)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={manualCoinUid}
+                    onChange={(e) => setManualCoinUid(e.target.value)}
+                    placeholder="Nhập UID người chơi..."
+                    className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={manualCoinName}
+                    onChange={(e) => setManualCoinName(e.target.value)}
+                    placeholder="Tên hiển thị (tuỳ chọn)"
+                    className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={100000000}
+                    step={10}
+                    required
+                    value={manualCoinAmount}
+                    onChange={(e) => setManualCoinAmount(e.target.value)}
+                    className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs tabular-nums text-[#F5F0E6] focus:border-[#F59E0B]/60 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={Boolean(grantingCoinUid) || !manualCoinUid.trim()}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-4 py-2.5 text-xs font-medium text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-45 transition-colors cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Cộng {CURRENCY_SHORT_VI} Ngay</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Player Universal Currency Wallets List */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-serif text-xl text-[#F5F0E6]">
+                    Danh Sách Ví {CURRENCY_NAME_VI} ({gameWallets.length})
+                  </h2>
+                  {pendingCoinRequestsCount > 0 && (
+                    <span className="text-xs font-medium text-rose-300">
+                      {pendingCoinRequestsCount} yêu cầu nạp gói đang chờ duyệt
+                    </span>
+                  )}
+                </div>
+
+                {gameWallets.length === 0 ? (
+                  <div className="rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E] p-8 text-center text-sm text-[#F5F0E6]/55">
+                    Chưa có ví {CURRENCY_NAME_VI} nào. Khi người chơi đăng nhập hoặc gửi yêu cầu nạp gói, tài khoản sẽ xuất hiện tại đây để Admin duyệt.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#F5F0E6]/10 rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E]">
+                    {gameWallets.map((w) => {
+                      const reqPkg = getTopUpPackageById(w.pendingPackageId);
+                      const customVal =
+                        customCoinInputs[w.uid] ?? String(reqPkg?.totalCoins ?? 50000);
+                      const isBusy = grantingCoinUid === w.uid;
+                      return (
+                        <div
+                          key={w.uid}
+                          className={`flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 sm:px-5 py-4 ${
+                            w.topUpRequestPending ? 'bg-[#F59E0B]/[0.07]' : ''
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-serif text-lg text-[#F5F0E6]">
+                                {w.characterName}
+                              </span>
+                              {w.topUpRequestPending && (
+                                <span className="rounded-md border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                                  {reqPkg
+                                    ? `Yêu cầu ${reqPkg.nameVi} (+${formatCoins(reqPkg.totalCoins)} ${CURRENCY_SHORT_VI} · ${reqPkg.priceLabel})`
+                                    : 'Đang xin nạp Xu'}
+                                </span>
+                              )}
+                            </div>
+
+                            {w.topUpRequestPending && w.pendingTopUpNote && (
+                              <p className="text-xs text-[#FDE68A]/90">
+                                Ghi chú người chơi: “{w.pendingTopUpNote}”
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-[#F5F0E6]/60">
+                              <span className="tabular-nums text-[#FDE68A] font-medium">
+                                Số dư: {formatCoins(w.coins)} {CURRENCY_SHORT_VI}
+                              </span>
+                              <span>·</span>
+                              <span className="tabular-nums">
+                                Tổng Admin đã nạp: {formatCoins(w.totalAdminTopUp || 0)}{' '}
+                                {CURRENCY_SHORT_VI}
+                              </span>
+                              <span>·</span>
+                              <span className="font-mono text-[10px] text-[#F5F0E6]/40">
+                                UID: {w.uid}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {w.topUpRequestPending && reqPkg && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleGrantCoins(
+                                    w.uid,
+                                    w.characterName,
+                                    reqPkg.totalCoins,
+                                    'add'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/60 bg-emerald-500/24 px-3 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-45 cursor-pointer"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>
+                                  Duyệt +{formatCoins(reqPkg.totalCoins)} {CURRENCY_SHORT_VI}
+                                </span>
+                              </button>
+                            )}
+
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                max={100000000}
+                                step={10}
+                                aria-label={`Số Xu nạp thêm cho ${w.characterName}`}
+                                value={customVal}
+                                onChange={(e) =>
+                                  setCustomCoinInputs((prev) => ({
+                                    ...prev,
+                                    [w.uid]: e.target.value,
+                                  }))
+                                }
+                                className="w-24 rounded-lg border border-[#F5F0E6]/14 bg-[#0D0B0A] px-2.5 py-2 text-xs tabular-nums text-[#F5F0E6] focus:border-[#F59E0B]/60 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  const amt = Math.max(0, Math.floor(Number(customVal) || 0));
+                                  if (amt > 0) {
+                                    void handleGrantCoins(w.uid, w.characterName, amt, 'add');
+                                  }
+                                }}
+                                className="rounded-lg border border-[#F59E0B]/45 bg-[#F59E0B]/16 px-2.5 py-2 text-xs text-[#FDE68A] hover:bg-[#F59E0B]/28 disabled:opacity-45 cursor-pointer"
+                              >
+                                + Nạp Xu
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleGrantCoins(w.uid, w.characterName, 0, 'set')
+                              }
+                              className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-200 hover:bg-rose-500/20 disabled:opacity-45 cursor-pointer"
+                            >
+                              Về 0
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* =================================================================== */}
+          {/* TAB: KHU LÚA MẠCH — BEER VOUCHERS & COMMEMORATIVE EVENT AWARDS       */}
+          {/* =================================================================== */}
+          {section === 'luamach' && (
+            <section className="space-y-8">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs text-[#F59E0B]">
+                  <Wheat className="h-3.5 w-3.5" />
+                  <span>Khu Lúa Mạch · Đối Diện Nhà Thờ</span>
+                </div>
+                <h1 className="font-serif text-3xl text-[#F5F0E6]">
+                  Quản Lý Voucher Bia &amp; Kỷ Niệm Chương Sự Kiện
+                </h1>
+                <p className="text-sm text-[#F5F0E6]/62">
+                  Duyệt giao các đơn đổi Voucher Bia (quy đổi ngang giá 1 Xu = 1 VNĐ) và thêm/xóa kỷ niệm chương sự kiện trưng bày trực tiếp tại Khu Lúa Mạch 3D.
+                </p>
+              </div>
+
+              {/* Part 1: Beer Voucher Redemptions Management */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Beer className="h-4 w-4 text-[#F59E0B]" />
+                    <h2 className="font-serif text-xl text-[#F5F0E6]">
+                      Đơn Đổi Voucher Bia ({voucherRedemptions.length})
+                    </h2>
+                  </div>
+                  {pendingVoucherCount > 0 && (
+                    <span className="text-xs font-medium text-rose-300">
+                      {pendingVoucherCount} voucher đang chờ Admin xác nhận trao
+                    </span>
+                  )}
+                </div>
+
+                {voucherRedemptions.length === 0 ? (
+                  <div className="rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E] p-8 text-center text-sm text-[#F5F0E6]/55">
+                    Chưa có yêu cầu đổi Voucher Bia nào. Khi người chơi đổi Xu thành Voucher Bia tại Khu Lúa Mạch, đơn sẽ hiển thị tại đây.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#F5F0E6]/10 rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E]">
+                    {voucherRedemptions.map((v) => {
+                      const isPending = v.status === 'pending';
+                      const isDelivered = v.status === 'delivered';
+                      const isBusy = updatingVoucherId === v.id;
+                      return (
+                        <div
+                          key={v.id}
+                          className={`flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 sm:px-5 py-4 ${
+                            isPending ? 'bg-[#F59E0B]/[0.07]' : ''
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-serif text-lg text-[#F5F0E6]">
+                                {v.voucherTitle}
+                              </span>
+                              <span className="rounded-md border border-[#F59E0B]/40 bg-[#1C140C] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#FDE68A]">
+                                {v.voucherCode}
+                              </span>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                  isDelivered
+                                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                                    : isPending
+                                      ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                      : 'bg-rose-500/20 text-rose-200 border border-rose-400/35'
+                                }`}
+                              >
+                                {isDelivered
+                                  ? 'Đã giao Voucher'
+                                  : isPending
+                                    ? 'Chờ xác nhận'
+                                    : 'Đã hoàn Xu'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#F5F0E6]/65">
+                              <span className="font-medium text-[#F5F0E6]">{v.characterName}</span>
+                              <span>·</span>
+                              <span className="tabular-nums text-[#FDE68A]">
+                                {formatVnd(v.vndValue)} ({formatCoins(v.costCoins)} {CURRENCY_SHORT_VI})
+                              </span>
+                              <span>·</span>
+                              <span>{formatRelativeTimeVi(v.createdAtMs)}</span>
+                            </div>
+
+                            {v.contactNote && (
+                              <p className="text-xs text-[#FDE68A]/88">
+                                Thông tin nhận từ người chơi: “{v.contactNote}”
+                              </p>
+                            )}
+                            {v.adminNote && !isPending && (
+                              <p className="text-xs text-emerald-200/80">
+                                Ghi chú Admin: {v.adminNote}
+                              </p>
+                            )}
+                          </div>
+
+                          {isPending && (
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                              <input
+                                type="text"
+                                maxLength={140}
+                                value={voucherNotes[v.id] ?? ''}
+                                onChange={(e) =>
+                                  setVoucherNotes((prev) => ({
+                                    ...prev,
+                                    [v.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Ghi chú giao voucher (tuỳ chọn)"
+                                className="rounded-lg border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3 py-2 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none sm:w-52"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleVoucherAction(v, 'delivered')}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/60 bg-emerald-500/24 px-3 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Xác nhận đã giao</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleVoucherAction(v, 'refunded')}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/14 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>Hủy &amp; Hoàn Xu</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Part 2: Commemorative Event Awards Management */}
+              <div className="space-y-4 pt-4 border-t border-[#F5F0E6]/10">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-[#F59E0B]" />
+                  <h2 className="font-serif text-xl text-[#F5F0E6]">
+                    Quản Lý Kỷ Niệm Chương Sự Kiện ({commemorativeAwards.length} bản tùy chỉnh)
+                  </h2>
+                </div>
+
+                <form
+                  onSubmit={handleCreateAwardSubmit}
+                  className="rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E] p-5 space-y-3.5"
+                >
+                  <p className="text-xs text-[#F5F0E6]/65">
+                    Thêm kỷ niệm chương mới cho các giải đấu Poker, sự kiện lễ lớn hoặc vinh danh cộng đoàn — hiển thị ngay trong Khu Lúa Mạch 3D.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={awardTitle}
+                      onChange={(e) => setAwardTitle(e.target.value)}
+                      placeholder="Tên kỷ niệm chương (VD: Cúp Poker Mùa Thu)"
+                      className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={awardEvent}
+                      onChange={(e) => setAwardEvent(e.target.value)}
+                      placeholder="Tên sự kiện (VD: Giải Giao Hữu Lúa Mạch)"
+                      className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={awardSeason}
+                      onChange={(e) => setAwardSeason(e.target.value)}
+                      placeholder="Mùa / Thời gian (VD: Mùa Hè 2026)"
+                      className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={awardRecipient}
+                      onChange={(e) => setAwardRecipient(e.target.value)}
+                      placeholder="Người / Tập thể nhận vinh danh"
+                      className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                    />
+                    <select
+                      value={awardStyle}
+                      onChange={(e) => setAwardStyle(e.target.value as CommemorativeMedalStyle)}
+                      className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] focus:border-[#F59E0B]/60 focus:outline-none"
+                    >
+                      {MEDAL_STYLE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={220}
+                      value={awardDesc}
+                      onChange={(e) => setAwardDesc(e.target.value)}
+                      placeholder="Mô tả ngắn ý nghĩa kỷ niệm chương..."
+                      className="rounded-xl border border-[#F5F0E6]/14 bg-[#0D0B0A] px-3.5 py-2.5 text-xs text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/60 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={creatingAward || awardTitle.trim().length < 2 || awardEvent.trim().length < 2}
+                      className="inline-flex items-center gap-2 rounded-xl border border-[#F59E0B]/60 bg-[#F59E0B]/22 px-5 py-2.5 text-xs font-semibold text-[#FDE68A] hover:bg-[#F59E0B]/32 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>{creatingAward ? 'Đang lưu...' : 'Đăng Kỷ Niệm Chương Mới'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {commemorativeAwards.length > 0 && (
+                  <div className="divide-y divide-[#F5F0E6]/10 rounded-2xl border border-[#F5F0E6]/10 bg-[#14100E]">
+                    {commemorativeAwards.map((awd) => (
+                      <div
+                        key={awd.id}
+                        className="flex items-start justify-between gap-4 px-4 sm:px-5 py-3.5"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-serif text-base text-[#F5F0E6]">{awd.title}</span>
+                            <span className="text-[11px] text-[#F59E0B]">{awd.seasonLabel}</span>
+                          </div>
+                          <p className="text-xs text-[#F5F0E6]/70">
+                            {awd.eventName} · Vinh danh: <span className="text-[#FDE68A]">{awd.recipientName}</span>
+                          </p>
+                          <p className="text-xs text-[#F5F0E6]/52">{awd.description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteCommemorativeAward(awd.id)}
+                          title="Xóa kỷ niệm chương"
+                          aria-label="Xóa kỷ niệm chương"
+                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-rose-300 hover:bg-rose-500/20 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* =================================================================== */}
           {/* TAB 3: POKER CHIP WALLET MANAGEMENT (ADMIN-FUNDED 10,000 CHIPS)     */}
           {/* =================================================================== */}
           {section === 'poker' && (
@@ -1301,13 +1996,11 @@ export function AdminSite({
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 text-xs text-[#F59E0B]">
                     <Spade className="h-3.5 w-3.5" />
-                    <span>Texas Hold’em 10 Người Thật · Blinds {SMALL_BLIND}/{BIG_BLIND}</span>
+                    <span>5 Phòng Poker · Thấp (100/200) · Vừa (500/1.000) · Cao (2.500/5.000)</span>
                   </div>
-                  <h1 className="font-serif text-3xl text-[#F5F0E6]">
-                    Quản Lý Nạp Chip Poker ({ADMIN_STARTING_CHIPS.toLocaleString('vi-VN')} Khởi Điểm)
-                  </h1>
+                  <h1 className="font-serif text-3xl text-[#F5F0E6]">Quản Lý Chip Poker</h1>
                   <p className="text-sm text-[#F5F0E6]/62">
-                    Người chơi không thể tự nạp chip. Quản trị viên cấp {ADMIN_STARTING_CHIPS.toLocaleString('vi-VN')} chip khởi điểm hoặc nạp bổ sung trực tiếp vào ví Firestore của từng người chơi.
+                    Cấp hoặc điều chỉnh chip Poker trực tiếp cho người chơi.
                   </p>
                 </div>
 

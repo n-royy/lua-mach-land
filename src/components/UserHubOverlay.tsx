@@ -1,24 +1,31 @@
 import { useEffect, useState, type MutableRefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Beer,
   BookOpen,
   CalendarClock,
   ChevronRight,
   Church,
+  Coins,
   Eye,
   Flame,
   Gamepad2,
+  Gift,
   Landmark,
   LogIn,
   LogOut,
   Moon,
   RotateCcw,
+  ScrollText,
   SlidersHorizontal,
   Sun,
   Sunrise,
   Sunset,
+  Trophy,
   User,
+  Wheat,
 } from 'lucide-react';
+import { CURRENCY_SHORT_VI, formatCoins } from '../data/currency';
 import type { ChurchPosture, HubPortalId } from '../data/prayers';
 import type {
   CharacterDoc,
@@ -30,6 +37,7 @@ import {
   getScheduleAvailability,
   sortSchedulesByDateTime,
 } from '../utils/scheduleTime';
+import type { LuaMachNearbyArea } from '../three/luaMachZone';
 import { MobileJoystick, type JoystickVector } from './MobileJoystick';
 import type { CameraPerspective } from './SceneCanvas';
 
@@ -37,8 +45,11 @@ interface UserHubOverlayProps {
   schedules: PrayerScheduleDoc[];
   userProfile: UserProfileDoc | null;
   userCharacter: CharacterDoc | null;
+  userCoins: number;
+  canClaimDailyReward: boolean;
   nearbyPortal: HubPortalId | null;
   inLaVangZone: boolean;
+  luaMachArea: LuaMachNearbyArea;
   hubGrottoPosture: ChurchPosture | null;
   hubBenchZone: 'lavang' | 'garden' | null;
   joystickVectorRef: MutableRefObject<JoystickVector>;
@@ -46,12 +57,17 @@ interface UserHubOverlayProps {
   cameraPerspective: CameraPerspective;
   onToggleCameraPerspective: () => void;
   onOpenScheduleModal: () => void;
-  onWalkToDestination: (dest: HubPortalId | 'la_vang') => void;
+  onWalkToDestination: (dest: HubPortalId | 'la_vang' | 'lua_mach') => void;
   onEnterPortalNow: (portalId: HubPortalId) => void;
   onChangeHubGrottoPosture: (posture: ChurchPosture) => void;
   onResetCamera: () => void;
   onOpenScripture: () => void;
   onOpenCandleModal: () => void;
+  onOpenCandleWall: () => void;
+  onOpenTrophyGallery: () => void;
+  onOpenBeerVouchers: () => void;
+  onOpenDailyReward: () => void;
+  onOpenTopUpStore: () => void;
   onOpenCharacter: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
@@ -61,8 +77,11 @@ export function UserHubOverlay({
   schedules,
   userProfile,
   userCharacter,
+  userCoins,
+  canClaimDailyReward,
   nearbyPortal,
   inLaVangZone,
+  luaMachArea,
   hubGrottoPosture,
   hubBenchZone,
   joystickVectorRef,
@@ -76,6 +95,11 @@ export function UserHubOverlay({
   onResetCamera,
   onOpenScripture,
   onOpenCandleModal,
+  onOpenCandleWall,
+  onOpenTrophyGallery,
+  onOpenBeerVouchers,
+  onOpenDailyReward,
+  onOpenTopUpStore,
   onOpenCharacter,
   onOpenAuth,
   onSignOut,
@@ -142,6 +166,38 @@ export function UserHubOverlay({
 
           {/* Right: Neatly Grouped Uniform Header Icon Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Daily Check-In Reward Button */}
+            <button
+              type="button"
+              onClick={onOpenDailyReward}
+              className={`inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3 rounded-xl border text-xs font-semibold active:scale-95 transition-colors cursor-pointer whitespace-nowrap ${
+                canClaimDailyReward
+                  ? 'border-[#F59E0B] bg-[#F59E0B] text-[#0D0A08] hover:bg-[#FBBF24]'
+                  : 'border-[#F5F0E6]/16 bg-[#120E0C]/92 text-[#F5F0E6]/85 hover:border-[#F59E0B]/48 hover:text-[#FDE68A]'
+              }`}
+              title="Điểm danh hằng ngày (+100 Xu)"
+              aria-label="Điểm danh hằng ngày"
+            >
+              <Gift
+                className={`h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 ${
+                  canClaimDailyReward ? 'text-[#0D0A08]' : 'text-[#F59E0B]'
+                }`}
+              />
+              <span className="hidden sm:inline">Điểm danh</span>
+            </button>
+
+            {/* Universal Xu Lúa Mạch Wallet & Top-Up Store Button */}
+            <button
+              type="button"
+              onClick={onOpenTopUpStore}
+              className="inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 rounded-xl border border-[#F59E0B]/55 bg-[#1B130B]/94 px-2.5 sm:px-3 text-xs font-semibold text-[#FDE68A] hover:bg-[#F59E0B]/24 active:scale-95 transition-colors cursor-pointer whitespace-nowrap tabular-nums"
+              title="Ví Xu Lúa Mạch · Xem gói nạp & đổi chip"
+            >
+              <Coins className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#F59E0B] shrink-0" />
+              <span>{formatCoins(userCoins)}</span>
+              <span className="hidden sm:inline text-[#F59E0B]">{CURRENCY_SHORT_VI}</span>
+            </button>
+
             {/* FPP / TPP Camera Perspective Switch */}
             <button
               type="button"
@@ -281,10 +337,10 @@ export function UserHubOverlay({
             ) : (
               <>
                 <p className="text-[11px] font-semibold text-[#F59E0B] leading-tight truncate">
-                  Lịch cầu nguyện cộng đoàn
+                  Lịch cầu nguyện
                 </p>
                 <p className="mt-0.5 text-xs text-[#F5F0E6]/72 leading-tight truncate">
-                  Nhấn để xem các khung giờ lễ
+                  Xem khung giờ lễ
                 </p>
               </>
             )}
@@ -408,50 +464,128 @@ export function UserHubOverlay({
               </button>
 
               {isLaVangContext && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenCandleWall}
+                    className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] rounded-xl border border-amber-300/40 bg-amber-500/14 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#FDE68A] hover:bg-amber-500/24 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <ScrollText className="h-3.5 w-3.5 text-[#F59E0B]" />
+                    <span>Lời nguyện</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenCandleModal}
+                    className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] rounded-xl border border-sky-300/40 bg-sky-500/16 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Flame className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Thắp nến</span>
+                  </button>
+                </>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Contextual Khu Lúa Mạch Controls (auto-appears inside Khu Lúa Mạch per station) */}
+        <AnimatePresence>
+          {luaMachArea !== null && !showPrayerBar && !nearbyPortal && (
+            <motion.div
+              key={`lua-mach-zone-${luaMachArea}`}
+              initial={{ opacity: 0, y: 10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={{ duration: 0.22 }}
+              className={`pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[#F59E0B]/50 bg-[#17110B]/95 px-2.5 sm:px-3.5 py-2 shadow-[0_14px_38px_rgba(0,0,0,0.75)] ${
+                isTouchViewport
+                  ? 'fixed bottom-[max(5.6rem,calc(env(safe-area-inset-bottom)+5.0rem))] right-3 z-20 max-w-[calc(100vw-9.2rem)]'
+                  : 'max-w-[96vw]'
+              }`}
+            >
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-1.5 text-[11px] font-semibold text-[#FDE68A] whitespace-nowrap">
+                <Wheat className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span>
+                  {luaMachArea === 'trophies'
+                    ? 'Khu Kỷ niệm chương'
+                    : luaMachArea === 'vouchers'
+                      ? 'Quầy đổi bia'
+                      : 'Khu Lúa Mạch'}
+                </span>
+              </span>
+
+              {(luaMachArea === 'trophies' || luaMachArea === 'both') && (
                 <button
                   type="button"
-                  onClick={onOpenCandleModal}
-                  className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] rounded-xl border border-sky-300/40 bg-sky-500/16 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+                  onClick={onOpenTrophyGallery}
+                  className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs transition-colors active:scale-95 cursor-pointer whitespace-nowrap ${
+                    luaMachArea === 'trophies'
+                      ? 'bg-[#F59E0B] font-bold text-[#0D0A08] hover:bg-[#FBBF24]'
+                      : 'border border-[#F59E0B]/50 bg-[#F59E0B]/18 font-medium text-[#FDE68A] hover:bg-[#F59E0B]/28'
+                  }`}
                 >
-                  <Flame className="h-3.5 w-3.5 text-amber-300" />
-                  <span>Thắp nến</span>
+                  <Trophy
+                    className={`h-3.5 w-3.5 ${
+                      luaMachArea === 'trophies' ? 'text-[#0D0A08]' : 'text-[#F59E0B]'
+                    }`}
+                  />
+                  <span>Kỷ niệm chương</span>
+                </button>
+              )}
+
+              {(luaMachArea === 'vouchers' || luaMachArea === 'both') && (
+                <button
+                  type="button"
+                  onClick={onOpenBeerVouchers}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] rounded-xl bg-[#F59E0B] px-3.5 py-1.5 text-xs font-bold text-[#0D0A08] hover:bg-[#FBBF24] active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Beer className="h-3.5 w-3.5" />
+                  <span>Quầy đổi bia</span>
                 </button>
               )}
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Streamlined 3-Destination Navigation Bar (Full-Width Equal Touch Grid on Mobile, Centered Pill on Desktop) */}
-        <div className="pointer-events-auto w-full sm:w-auto grid grid-cols-3 sm:flex items-center justify-center gap-1.5 sm:gap-2 rounded-2xl border border-[#F5F0E6]/14 bg-[#110E0D]/92 p-1.5 sm:px-3 sm:py-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)]">
+        {/* Streamlined 4-Destination Navigation Bar (2x2 or 4-col Touch Grid on Mobile, Centered Bar on Desktop) */}
+        <div className="pointer-events-auto w-full sm:w-auto grid grid-cols-4 sm:flex items-center justify-center gap-1 sm:gap-2 rounded-2xl border border-[#F5F0E6]/14 bg-[#110E0D]/92 p-1.5 sm:px-3 sm:py-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)]">
           <button
             type="button"
             onClick={() => onWalkToDestination('la_vang')}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-sky-300/45 bg-sky-500/16 px-2 sm:px-3.5 py-2 text-xs font-medium text-sky-100 hover:bg-sky-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-sky-300/45 bg-sky-500/16 px-1.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-medium text-sky-100 hover:bg-sky-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Landmark className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-sky-300 shrink-0" />
-            <span>Đài Đức Mẹ</span>
+            <Landmark className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+            <span className="truncate">Đài Mẹ</span>
           </button>
 
           <button
             type="button"
             onClick={() => onWalkToDestination('solo_chapel')}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-[#F59E0B]/48 bg-[#F59E0B]/18 px-2 sm:px-3.5 py-2 text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-[#F59E0B]/48 bg-[#F59E0B]/18 px-1.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-medium text-[#FDE68A] hover:bg-[#F59E0B]/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Church className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0" />
-            <span>Nhà Thờ</span>
+            <Church className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Nhà Thờ</span>
           </button>
 
-          <span className="hidden lg:inline px-2 text-[11px] text-[#F5F0E6]/58 whitespace-nowrap">
-            Phím V đổi góc nhìn FPP/TPP · Chạm ghế đá để ngồi
+          <button
+            type="button"
+            onClick={() => onWalkToDestination('lua_mach')}
+            className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-amber-400/55 bg-amber-600/22 px-1.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-medium text-amber-100 hover:bg-amber-600/34 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Wheat className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+            <span className="truncate">Lúa Mạch</span>
+          </button>
+
+          <span className="hidden xl:inline px-2 text-[11px] text-[#F5F0E6]/58 whitespace-nowrap">
+            Phím V: FPP/TPP
           </span>
 
           <button
             type="button"
             onClick={() => onWalkToDestination('recreation')}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-teal-400/45 bg-teal-500/16 px-2 sm:px-3.5 py-2 text-xs font-medium text-teal-200 hover:bg-teal-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-h-[46px] sm:min-h-[42px] rounded-xl border border-teal-400/45 bg-teal-500/16 px-1.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-medium text-teal-200 hover:bg-teal-500/28 active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Gamepad2 className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0" />
-            <span>Vui Chơi</span>
+            <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Vui Chơi</span>
           </button>
         </div>
       </div>

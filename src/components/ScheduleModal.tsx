@@ -96,7 +96,7 @@ export function ScheduleModal({
                 id="schedule-modal-title"
                 className="mt-1 font-serif text-xl sm:text-3xl font-normal text-[#F5F0E6]"
               >
-                Chi tiết các giờ cầu nguyện sắp tới
+                Lịch cầu nguyện
               </h2>
             </div>
 
@@ -110,7 +110,7 @@ export function ScheduleModal({
                       Cầu nguyện tự do
                     </p>
                     <p className="text-xs text-[#F5F0E6]/58 mt-0.5">
-                      Tự chọn bất kỳ thánh địa 3D và thánh ca nào theo nhịp riêng của bạn.
+                      Tự chọn thánh địa và thánh ca.
                     </p>
                   </div>
                   <button
@@ -126,7 +126,7 @@ export function ScheduleModal({
                     }`}
                   >
                     <Compass className="h-3.5 w-3.5" />
-                    <span>{activeScheduleId === '' ? 'Đang ở chế độ Tự do' : 'Chuyển sang Tự do'}</span>
+                    <span>{activeScheduleId === '' ? 'Đang ở Tự do' : 'Chuyển Tự do'}</span>
                   </button>
                 </div>
               )}
@@ -137,12 +137,12 @@ export function ScheduleModal({
                   <div className="rounded-xl border border-[#F5F0E6]/10 bg-[#0D0B0A]/65 px-5 py-8 text-center space-y-1.5">
                     <p className="text-sm font-medium text-[#F5F0E6]/85">
                       {schedulesLoaded
-                        ? 'Hiện chưa có khung giờ cầu nguyện cộng đoàn nào.'
-                        : 'Đang tải lịch cầu nguyện từ hệ thống...'}
+                        ? 'Chưa có lịch cầu nguyện nào.'
+                        : 'Đang tải lịch...'}
                     </p>
                     {schedulesLoaded && (
                       <p className="text-xs text-[#F5F0E6]/55">
-                        Bạn có thể ghé Nhà Thờ hoặc Đài Đức Mẹ để cầu nguyện riêng bất cứ lúc nào.
+                        Ghé Nhà Thờ hoặc Đài Đức Mẹ để cầu nguyện tự do.
                       </p>
                     )}
                   </div>
@@ -254,8 +254,8 @@ export function ScheduleModal({
                                     ? 'Chưa tới giờ'
                                     : 'Đã kết thúc'
                                   : isAuthenticated
-                                    ? 'Tham dự cùng nhân vật'
-                                    : 'Tham dự giờ này'}
+                                    ? 'Tham dự'
+                                    : 'Tham dự'}
                             </span>
                           </button>
                         </div>

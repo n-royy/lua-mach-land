@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import saintJosephImgUrl from '../assets/images/statue_saint_joseph_1795769738625.jpg';
 import type { ProceduralTexturePack } from './proceduralTextures';
 
-import { buildCarvedStoneBench, type HubStoneSeat } from './laVangShrine';
+import { buildCarvedStoneBench, type BoxObstacle, type HubStoneSeat } from './laVangShrine';
 
 export interface AnimatedSubScene {
   group: THREE.Group;
+  boxObstacles?: BoxObstacle[];
   update: (elapsed: number, delta: number, nightFactor?: number) => void;
 }
 
@@ -20,6 +21,7 @@ export interface GardenStoneBenchesHandle {
   group: THREE.Group;
   seats: HubStoneSeat[];
   clickableBenches: THREE.Mesh[];
+  boxObstacles: BoxObstacle[];
 }
 
 export const HUB_POND_CONFIG: PondConfig = {
@@ -269,6 +271,10 @@ export function buildKoiPondAndRockery(
   deckBase.receiveShadow = true;
   deckGroup.add(deckBase);
 
+  const pondLampHaloMats: THREE.SpriteMaterial[] = [];
+  const pondLampHaloSprites: THREE.Sprite[] = [];
+  const pondGroundPoolMats: THREE.MeshBasicMaterial[] = [];
+
   // Subtle plank seams & low corner lantern posts framing the viewing spot
   for (const side of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.92, 8), cedarMat);
@@ -286,19 +292,20 @@ export function buildKoiPondAndRockery(
     lampGlass.position.set(side * 1.56, 1.0, -0.22);
     deckGroup.add(lampGlass);
 
-    const halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: textures.glowSprite,
-        color: 0xfbbf24,
-        transparent: true,
-        opacity: 0.48,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    const hMat = new THREE.SpriteMaterial({
+      map: textures.glowSprite,
+      color: 0xffd068,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const halo = new THREE.Sprite(hMat);
     halo.position.set(side * 1.56, 1.0, -0.22);
-    halo.scale.set(1.2, 1.2, 1);
+    halo.scale.set(1.3, 1.3, 1);
     deckGroup.add(halo);
+    pondLampHaloMats.push(hMat);
+    pondLampHaloSprites.push(halo);
   }
   // Low protective rope/timber handrail over the water side of the deck
   const railBar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 3.12, 8), cedarMat);
@@ -308,6 +315,7 @@ export function buildKoiPondAndRockery(
   group.add(deckGroup);
 
   // Traditional Carved Stone Garden Lanterns (Đèn đá) on the left & right flanks of the pond
+  const stoneLanternPoolGeo = new THREE.PlaneGeometry(3.8, 3.8);
   const buildStoneLantern = (x: number, z: number) => {
     const lg = new THREE.Group();
     lg.position.set(x, 0, z);
@@ -332,19 +340,35 @@ export function buildKoiPondAndRockery(
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), wetStoneMat);
     finial.position.y = 1.7;
     lg.add(finial);
-    const glow = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: textures.glowSprite,
-        color: 0xf59e0b,
-        transparent: true,
-        opacity: 0.52,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    const gMat = new THREE.SpriteMaterial({
+      map: textures.glowSprite,
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const glow = new THREE.Sprite(gMat);
     glow.position.y = 1.26;
-    glow.scale.set(1.5, 1.5, 1);
+    glow.scale.set(1.6, 1.6, 1);
     lg.add(glow);
+    pondLampHaloMats.push(gMat);
+    pondLampHaloSprites.push(glow);
+
+    const pMat = new THREE.MeshBasicMaterial({
+      map: textures.glowSprite,
+      color: 0xffc55e,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pool = new THREE.Mesh(stoneLanternPoolGeo, pMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = 0.05;
+    lg.add(pool);
+    pondGroundPoolMats.push(pMat);
+
     group.add(lg);
   };
   buildStoneLantern(-waterRadius - 0.35, 1.35);
@@ -1065,16 +1089,27 @@ export function buildKoiPondAndRockery(
       for (let i = 0; i < votiveFlames.length; i++) {
         votiveFlames[i].scale.y = 0.88 + Math.sin(elapsed * 7.5 + i * 2.1) * 0.16;
       }
-      const nightGlow = 0.28 + nightFactor * 0.72;
-      josephHaloMat.opacity = (0.24 + nightFactor * 0.46) * (0.88 + pulse * 0.2);
-      josephMat.emissiveIntensity = 0.22 + nightFactor * 0.5;
-      statueWarmLight.intensity = (1.6 + nightFactor * 5.0) * (0.94 + pulse * 0.12);
+      const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+      josephHaloMat.opacity = (0.24 + nf * 0.56) * (0.88 + pulse * 0.2);
+      josephMat.emissiveIntensity = 0.22 + nf * 0.68;
+      statueWarmLight.intensity = (1.8 + nf * 8.6) * (0.94 + pulse * 0.12);
+
+      // Brighten deck lanterns & carved stone lanterns warmly at night
+      const lOp = 0.2 + nf * 0.74;
+      const lSc = 1.1 + nf * 1.05;
+      for (let i = 0; i < pondLampHaloMats.length; i++) {
+        pondLampHaloMats[i].opacity = lOp;
+        pondLampHaloSprites[i].scale.set(lSc, lSc, 1);
+      }
+      const pOp = 0.03 + nf * 0.45;
+      for (let i = 0; i < pondGroundPoolMats.length; i++) {
+        pondGroundPoolMats[i].opacity = pOp;
+      }
 
       // Subtle underwater shimmer (brighter at night, crisp turquoise in daytime)
       if (underwaterLight) {
-        underwaterLight.intensity = (1.2 + nightFactor * 3.4) * (0.9 + Math.sin(elapsed * 2.1) * 0.1);
+        underwaterLight.intensity = (1.2 + nf * 4.5) * (0.9 + Math.sin(elapsed * 2.1) * 0.1);
       }
-      void nightGlow;
     },
   };
 }
@@ -1476,11 +1511,24 @@ export function buildChillGardenProps(
     flatShading: true,
   });
 
+  const chillBoxObstacles: BoxObstacle[] = [];
+  const chillHaloMats: THREE.SpriteMaterial[] = [];
+  const chillHaloSprites: THREE.Sprite[] = [];
+  const chillPoolMats: THREE.MeshBasicMaterial[] = [];
+
   // --- 1. Cozy Wooden Garden Benches with Soft Cushions & Floor Lanterns ---
   const buildBench = (x: number, z: number, yaw: number) => {
     const bg = new THREE.Group();
     bg.position.set(x, 0, z);
     bg.rotation.y = yaw;
+
+    chillBoxObstacles.push({
+      x,
+      z,
+      halfW: 1.0,
+      halfD: 0.3,
+      yaw,
+    });
 
     const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.56), cedarMat);
     seat.position.y = 0.48;
@@ -1504,7 +1552,7 @@ export function buildChillGardenProps(
     pillow.rotation.z = -0.12;
     bg.add(pillow);
 
-    // Small warm brass floor lantern beside bench
+    // Small warm brass floor lantern beside bench + bright night halo & ground glow
     const lanBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.05, 8), ironMat);
     lanBase.position.set(-1.18, 0.025, 0.12);
     bg.add(lanBase);
@@ -1517,6 +1565,35 @@ export function buildChillGardenProps(
     const lanCap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.1, 8), ironMat);
     lanCap.position.set(-1.18, 0.31, 0.12);
     bg.add(lanCap);
+
+    const lHaloMat = new THREE.SpriteMaterial({
+      map: textures.glowSprite,
+      color: 0xffcb62,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const lHalo = new THREE.Sprite(lHaloMat);
+    lHalo.position.set(-1.18, 0.22, 0.12);
+    lHalo.scale.set(1.1, 1.1, 1);
+    bg.add(lHalo);
+    chillHaloMats.push(lHaloMat);
+    chillHaloSprites.push(lHalo);
+
+    const lPoolMat = new THREE.MeshBasicMaterial({
+      map: textures.glowSprite,
+      color: 0xffc45a,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const lPool = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), lPoolMat);
+    lPool.rotation.x = -Math.PI / 2;
+    lPool.position.set(-1.18, 0.04, 0.12);
+    bg.add(lPool);
+    chillPoolMats.push(lPoolMat);
 
     group.add(bg);
   };
@@ -1587,20 +1664,26 @@ export function buildChillGardenProps(
   fireHalo.scale.set(2.8, 2.8, 1);
   fireGroup.add(fireHalo);
 
-  let fireLight: THREE.PointLight | null = null;
-  if (!isMobile) {
-    fireLight = new THREE.PointLight(0xff9b42, 6.2, 13.5, 1.5);
-    fireLight.position.set(0, 0.85, 0);
-    fireGroup.add(fireLight);
-  }
+  const fireLight = new THREE.PointLight(0xff9b42, 6.2, 16.5, 1.38);
+  fireLight.position.set(0, 0.95, 0);
+  fireGroup.add(fireLight);
 
-  // Two rustic wooden log seats curved around the firepit
+  // Two rustic wooden log seats curved around the firepit (with solid colliders!)
   for (const ang of [2.15, 3.25]) {
+    const lx = Math.cos(ang) * 1.85;
+    const lz = Math.sin(ang) * 1.85;
     const seatLog = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.23, 1.35, 10), cedarMat);
     seatLog.rotation.z = Math.PI / 2;
     seatLog.rotation.y = ang + Math.PI / 2;
-    seatLog.position.set(Math.cos(ang) * 1.85, 0.22, Math.sin(ang) * 1.85);
+    seatLog.position.set(lx, 0.22, lz);
     fireGroup.add(seatLog);
+    chillBoxObstacles.push({
+      x: 8.8 + lx,
+      z: 6.2 + lz,
+      halfW: 0.72,
+      halfD: 0.26,
+      yaw: ang + Math.PI / 2,
+    });
   }
 
   // Rising campfire embers
@@ -1657,6 +1740,21 @@ export function buildChillGardenProps(
       );
       bulb.position.set(pt.x, pt.y - 0.08, pt.z);
       group.add(bulb);
+
+      const bHaloMat = new THREE.SpriteMaterial({
+        map: textures.glowSprite,
+        color: k % 2 === 0 ? 0xffdb78 : 0xffbe68,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const bHalo = new THREE.Sprite(bHaloMat);
+      bHalo.position.set(pt.x, pt.y - 0.08, pt.z);
+      bHalo.scale.set(0.85, 0.85, 1);
+      group.add(bHalo);
+      chillHaloMats.push(bHaloMat);
+      chillHaloSprites.push(bHalo);
     }
   });
 
@@ -1726,15 +1824,26 @@ export function buildChillGardenProps(
 
   return {
     group,
-    update: (elapsed: number) => {
-      // Gentle living campfire flicker
+    boxObstacles: chillBoxObstacles,
+    update: (elapsed: number, _delta: number, nightFactor = 0.5) => {
+      const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+      // Gentle living campfire flicker (much brighter & cozier at night)
       const flick = 0.88 + Math.sin(elapsed * 8.2) * 0.1 + Math.sin(elapsed * 13.7) * 0.07;
       fireFlameOuter.scale.set(0.95 + Math.sin(elapsed * 7.1) * 0.08, flick, 0.95);
       fireFlameInner.scale.set(0.92, flick * 0.95, 0.92);
-      if (fireLight) {
-        fireLight.intensity = 5.6 + Math.sin(elapsed * 6.5) * 0.85;
+      fireLight.intensity = (3.8 + nf * 7.2) + Math.sin(elapsed * 6.5) * 0.9;
+      fireHalo.scale.setScalar(2.4 + nf * 1.45 + Math.sin(elapsed * 5.2) * 0.25);
+
+      const hOp = 0.16 + nf * 0.74;
+      const hSc = 0.65 + nf * 0.78;
+      for (let i = 0; i < chillHaloMats.length; i++) {
+        chillHaloMats[i].opacity = hOp;
+        chillHaloSprites[i].scale.set(hSc, hSc, 1);
       }
-      fireHalo.scale.setScalar(2.65 + Math.sin(elapsed * 5.2) * 0.25);
+      const pOp = 0.03 + nf * 0.44;
+      for (let i = 0; i < chillPoolMats.length; i++) {
+        chillPoolMats[i].opacity = pOp;
+      }
 
       for (let i = 0; i < emberSprites.length; i++) {
         const e = emberSprites[i];
@@ -1797,6 +1906,8 @@ export function buildGardenStoneBenches(
     { x: 5.6, z: 10.2, rotY: 2.42, look: courtyardTarget },
   ];
 
+  const boxObstacles: BoxObstacle[] = [];
+
   placements.forEach((pl) => {
     const { group: bGroup, hitProxy } = buildCarvedStoneBench(
       graniteMat,
@@ -1809,15 +1920,24 @@ export function buildGardenStoneBenches(
     group.add(bGroup);
     bGroup.updateMatrixWorld(true);
 
+    boxObstacles.push({
+      x: pl.x,
+      z: pl.z,
+      halfW: 1.08,
+      halfD: 0.27,
+      yaw: pl.rotY,
+    });
+
     const benchSeatIndices: number[] = [];
     for (const localX of [-0.68, 0, 0.68]) {
       const seatIdx = startSeatIndex + seats.length;
       benchSeatIndices.push(seatIdx);
       const sitWorld = new THREE.Vector3(localX, 0, -0.08).applyMatrix4(bGroup.matrixWorld);
       sitWorld.y = 0;
-      const kneelWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
+      const kneelWorld = new THREE.Vector3(localX, 0, -0.66).applyMatrix4(bGroup.matrixWorld);
       kneelWorld.y = 0;
-      const standWorld = new THREE.Vector3(localX, 0, -0.46).applyMatrix4(bGroup.matrixWorld);
+      // Stand cleanly ahead of the stone bench collider so standing/approaching never clips
+      const standWorld = new THREE.Vector3(localX, 0, -0.64).applyMatrix4(bGroup.matrixWorld);
       standWorld.y = 0;
       seats.push({
         index: seatIdx,
@@ -1832,6 +1952,6 @@ export function buildGardenStoneBenches(
     clickableBenches.push(hitProxy);
   });
 
-  return { group, seats, clickableBenches };
+  return { group, seats, clickableBenches, boxObstacles };
 }
 

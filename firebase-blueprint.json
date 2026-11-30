@@ -397,6 +397,65 @@
         "updatedAt"
       ]
     },
+    "GameWallet": {
+      "title": "GameWallet",
+      "description": "Universal Lúa Mạch Land currency wallet (Xu Lúa Mạch) funded by Admin for chip exchange, future games, and candle intentions",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "coins": {
+          "type": "number"
+        },
+        "totalAdminTopUp": {
+          "type": "number"
+        },
+        "topUpRequestPending": {
+          "type": "boolean"
+        },
+        "pendingPackageId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "pendingTopUpNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "coins",
+        "totalAdminTopUp",
+        "topUpRequestPending",
+        "pendingPackageId",
+        "pendingTopUpNote",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "PokerTable": {
       "title": "PokerTable",
       "description": "Shared real-player 10-seat No-Limit Texas Hold'em table (Blinds 50/100, zero bots)",
@@ -511,6 +570,223 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "VoucherRedemption": {
+      "title": "VoucherRedemption",
+      "description": "Player beer voucher redemption record funded atomically by 1:1 VND Xu Lúa Mạch",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "voucherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "voucherTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "voucherCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "vndValue": {
+          "type": "number"
+        },
+        "costCoins": {
+          "type": "number"
+        },
+        "contactNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "delivered", "refunded"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "characterName",
+        "voucherId",
+        "voucherTitle",
+        "voucherCode",
+        "vndValue",
+        "costCoins",
+        "contactNote",
+        "adminNote",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommemorativeAward": {
+      "title": "CommemorativeAward",
+      "description": "Public commemorative event trophy or medal displayed in the Khu Lúa Mạch gallery",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "eventName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "seasonLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "medalStyle": {
+          "type": "string",
+          "enum": ["gold_cup", "wheat_crest", "platinum_star", "candle_shield", "crown_laurel"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "eventName",
+        "seasonLabel",
+        "recipientName",
+        "description",
+        "medalStyle",
+        "visibility",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyReward": {
+      "title": "DailyReward",
+      "description": "Player daily check-in progress (+100 Xu/day) with 10, 30, and 100 cumulative day special milestone rewards",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "totalDays": {
+          "type": "number"
+        },
+        "currentStreak": {
+          "type": "number"
+        },
+        "lastClaimDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-1][0-9]-[0-3][0-9]$"
+        },
+        "lastRewardCoins": {
+          "type": "number"
+        },
+        "totalEarnedCoins": {
+          "type": "number"
+        },
+        "claimedMilestones": {
+          "type": "array"
+        },
+        "lastClaimAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "totalDays",
+        "currentStreak",
+        "lastClaimDate",
+        "lastRewardCoins",
+        "totalEarnedCoins",
+        "claimedMilestones",
+        "lastClaimAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -536,11 +812,27 @@
     },
     "/poker_wallets/{userId}": {
       "schema": { "$ref": "#/entities/PokerWallet" },
-      "description": "Admin-funded Poker chip wallets for real players (10,000 starting chips)"
+      "description": "Poker chip wallets funded by Admin or exchanged 1:1 from universal Xu Lúa Mạch"
+    },
+    "/game_wallets/{userId}": {
+      "schema": { "$ref": "#/entities/GameWallet" },
+      "description": "Universal Xu Lúa Mạch currency wallets (1 Xu = 1 Chip Poker = 1 VND)"
     },
     "/poker_tables/{roomId}": {
       "schema": { "$ref": "#/entities/PokerTable" },
       "description": "Real-time 10-seat multiplayer Poker table state (zero simulated bots)"
+    },
+    "/voucher_redemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/VoucherRedemption" },
+      "description": "Beer voucher redemptions exchanged 1:1 from Xu Lúa Mạch (owner or admin only)"
+    },
+    "/commemorative_awards/{awardId}": {
+      "schema": { "$ref": "#/entities/CommemorativeAward" },
+      "description": "Public commemorative event trophies and medals displayed at Khu Lúa Mạch"
+    },
+    "/daily_rewards/{userId}": {
+      "schema": { "$ref": "#/entities/DailyReward" },
+      "description": "Player daily check-in reward records (+100 Xu/day + 10/30/100-day milestones, owner or admin only)"
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminGrant" },

@@ -21,7 +21,7 @@ export function AuthScreen({
   visible,
   loading,
   syncing = false,
-  syncMessage = 'Đang đồng bộ tài khoản & hồ sơ nhân vật...',
+  syncMessage = 'Đang đồng bộ tài khoản...',
   error,
   unauthorizedDomain = null,
   firebaseProjectId,
@@ -113,7 +113,7 @@ export function AuthScreen({
 
               {!syncing && (
                 <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#F5F0E6]/68">
-                  Đăng nhập hoặc tạo nhân vật 3D để cùng cầu nguyện bình an, viếng Đài Đức Mẹ và giao lưu tại Khu Vui Chơi.
+                  Đăng nhập hoặc tạo nhân vật 3D để bắt đầu.
                 </p>
               )}
             </div>
@@ -198,7 +198,7 @@ export function AuthScreen({
                         className="min-h-[46px] w-full rounded-xl border border-[#F5F0E6]/16 bg-[#0D0B0A]/85 px-4 py-2.5 text-sm text-[#F5F0E6] placeholder:text-[#F5F0E6]/35 focus:border-[#F59E0B]/65 focus:outline-none transition-colors"
                       />
                       <p className="mt-1.5 text-[11px] leading-snug text-[#F5F0E6]/50">
-                        Sau khi xác thực tài khoản Google, bạn sẽ tùy chỉnh diện mạo nhân vật 3D của mình.
+                        Tùy chỉnh nhân vật 3D ở bước tiếp theo.
                       </p>
                     </div>
                   )}
@@ -209,7 +209,7 @@ export function AuthScreen({
                       <div className="flex items-start gap-2">
                         <ExternalLink className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
                         <p>
-                          Bạn đang mở trong trình duyệt của ứng dụng (Zalo, Facebook, Messenger...). Google không cho phép đăng nhập tại đây — hãy sao chép liên kết và mở bằng trình duyệt Safari hoặc Chrome.
+                          Trình duyệt ứng dụng không hỗ trợ Google. Sao chép link mở bằng Safari / Chrome.
                         </p>
                       </div>
                       <button
@@ -220,12 +220,12 @@ export function AuthScreen({
                         {copiedUrl ? (
                           <>
                             <Check className="h-3.5 w-3.5 text-emerald-300" />
-                            <span>Đã sao chép liên kết! Hãy dán vào Safari / Chrome</span>
+                            <span>Đã chép! Dán vào Safari / Chrome</span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3.5 w-3.5" />
-                            <span>Sao chép liên kết để mở trên Safari / Chrome</span>
+                            <span>Chép link mở Safari / Chrome</span>
                           </>
                         )}
                       </button>
@@ -280,10 +280,10 @@ export function AuthScreen({
                     {loading && <Loader2 className="h-4 w-4 animate-spin text-[#FDE68A]" />}
                     <span>
                       {loading
-                        ? 'Đang kết nối tài khoản Google...'
+                        ? 'Đang kết nối Google...'
                         : tab === 'login'
                           ? 'Đăng nhập bằng Google'
-                          : 'Đăng ký & Tạo nhân vật 3D'}
+                          : 'Đăng ký & Tạo nhân vật'}
                     </span>
                   </button>
 
@@ -293,7 +293,7 @@ export function AuthScreen({
                       onClick={onCancelLoading}
                       className="min-h-[44px] w-full py-1 text-center text-xs text-[#F5F0E6]/60 hover:text-[#F5F0E6]/88 underline underline-offset-2 cursor-pointer"
                     >
-                      Đóng trạng thái chờ và thử lại
+                      Hủy và thử lại
                     </button>
                   )}
 
@@ -305,7 +305,7 @@ export function AuthScreen({
                       onClick={() => void onGoogleRedirectAuth(tab, preferredName)}
                       className="min-h-[44px] w-full rounded-xl border border-[#F5F0E6]/12 bg-[#F5F0E6]/[0.03] px-4 py-2 text-xs font-medium text-[#FDE68A]/85 hover:border-[#F59E0B]/40 hover:bg-[#F59E0B]/10 active:scale-[0.98] transition-colors disabled:opacity-50 cursor-pointer"
                     >
-                      Không mở được cửa sổ? Đăng nhập trực tiếp (Chuyển trang)
+                      Đăng nhập trực tiếp (Chuyển trang)
                     </button>
                   )}
 
@@ -321,7 +321,7 @@ export function AuthScreen({
                     onClick={onGuestContinue}
                     className="min-h-[48px] w-full rounded-xl border border-[#F5F0E6]/14 bg-[#F5F0E6]/[0.04] px-4 py-2.5 text-xs sm:text-sm font-medium text-[#F5F0E6]/82 transition-colors hover:border-[#F5F0E6]/30 hover:text-[#F5F0E6] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                   >
-                    Vào trải nghiệm ngay (Chế độ Khách)
+                    Chơi chế độ Khách
                   </button>
                 </div>
               </>
